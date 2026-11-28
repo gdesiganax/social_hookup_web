@@ -6,7 +6,7 @@ $offset = filter_input(INPUT_GET, 'offset', FILTER_VALIDATE_INT) ?: 0;
 $limit = filter_input(INPUT_GET, 'limit', FILTER_VALIDATE_INT) ?: 5;
 $limit = max(1, min(10, $limit));
 
-$posts = get_posts($limit + 1, $offset);
+$posts = get_posts($limit + 1, $offset, (int) $user['id']);
 $hasMore = count($posts) > $limit;
 $posts = array_slice($posts, 0, $limit);
 

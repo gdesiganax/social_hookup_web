@@ -202,11 +202,54 @@ function user_is_verified(int $userId): bool
     return $verification && $verification['overall_status'] === 'verified';
 }
 
-function get_posts(int $limit = 10, int $offset = 0): array
+/**
+ * SQL condition (and params) limiting posts to those the viewer may see:
+ * general posts, the viewer's own posts, and location posts whose target
+ * matches the viewer's profile location. Admins see everything. Without a
+ * viewer only general posts are returned.
+ *
+ * @return array{0: string, 1: array}
+ */
+function post_visibility_condition(?int $viewerId, string $postAlias = 'posts'): array
+{
+    if (!locations_ready()) {
+        return ['1 = 1', []];
+    }
+    if ($viewerId === null || $viewerId <= 0) {
+        return [$postAlias . '.audience = "general"', []];
+    }
+
+    $stmt = db()->prepare(
+        'SELECT u.role, p.location_country_code, p.location_region, p.location_locality
+         FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = :id LIMIT 1'
+    );
+    $stmt->execute(['id' => $viewerId]);
+    $viewer = $stmt->fetch() ?: [];
+    if (($viewer['role'] ?? '') === 'admin') {
+        return ['1 = 1', []];
+    }
+
+    $condition = '(' . $postAlias . '.audience = "general" OR ' . $postAlias . '.user_id = :vis_viewer_id';
+    $params = ['vis_viewer_id' => $viewerId];
+    $country = (string) ($viewer['location_country_code'] ?? '');
+    if ($country !== '') {
+        $condition .= ' OR (' . $postAlias . '.audience = "location"'
+            . ' AND ' . $postAlias . '.target_country_code = :vis_country'
+            . ' AND (' . $postAlias . '.target_region IS NULL OR ' . $postAlias . '.target_region = :vis_region)'
+            . ' AND (' . $postAlias . '.target_locality IS NULL OR ' . $postAlias . '.target_locality = :vis_locality))';
+        $params['vis_country'] = $country;
+        $params['vis_region'] = (string) ($viewer['location_region'] ?? '');
+        $params['vis_locality'] = (string) ($viewer['location_locality'] ?? '');
+    }
+    return [$condition . ')', $params];
+}
+
+function get_posts(int $limit = 10, int $offset = 0, ?int $viewerId = null): array
 {
     $limit = max(1, min(50, $limit));
     $offset = max(0, $offset);
     $presenceSelect = user_presence_select('u');
+    [$visibilitySql, $visibilityParams] = post_visibility_condition($viewerId);
     $stmt = db()->prepare(
         'SELECT posts.*, p.display_name, p.username, p.city, p.avatar_url,
             uv.overall_status AS verification_status, ' . $presenceSelect . ',
@@ -216,12 +259,60 @@ function get_posts(int $limit = 10, int $offset = 0): array
          JOIN profiles p ON p.user_id = posts.user_id
          JOIN users u ON u.id = posts.user_id
          LEFT JOIN user_verifications uv ON uv.user_id = u.id
-         WHERE posts.deleted_at IS NULL AND u.deleted_at IS NULL
+         WHERE posts.deleted_at IS NULL AND u.deleted_at IS NULL AND ' . $visibilitySql . '
          ORDER BY posts.created_at DESC
          LIMIT ' . $limit . ' OFFSET ' . $offset
     );
-    $stmt->execute();
-    return $stmt->fetchAll();
+    $stmt->execute($visibilityParams);
+    $posts = $stmt->fetchAll();
+    if (locations_ready()) {
+        foreach ($posts as &$post) {
+            $post['audience_label'] = post_audience_label($post);
+        }
+        unset($post);
+    }
+    return $posts;
+}
+
+/** One post in the same shape as the feed, or null when the viewer may not see it. */
+function get_post_for_viewer(int $postId, int $viewerId): ?array
+{
+    $presenceSelect = user_presence_select('u');
+    [$visibilitySql, $params] = post_visibility_condition($viewerId);
+    $params['post_id'] = $postId;
+    $stmt = db()->prepare(
+        'SELECT posts.*, p.display_name, p.username, p.city, p.avatar_url,
+            uv.overall_status AS verification_status, ' . $presenceSelect . ',
+            (SELECT COUNT(*) FROM post_reactions r WHERE r.post_id = posts.id) AS likes_count,
+            (SELECT COUNT(*) FROM post_comments c WHERE c.post_id = posts.id) AS comments_count
+         FROM posts
+         JOIN profiles p ON p.user_id = posts.user_id
+         JOIN users u ON u.id = posts.user_id
+         LEFT JOIN user_verifications uv ON uv.user_id = u.id
+         WHERE posts.id = :post_id AND posts.deleted_at IS NULL AND u.deleted_at IS NULL AND ' . $visibilitySql . '
+         LIMIT 1'
+    );
+    $stmt->execute($params);
+    $post = $stmt->fetch();
+    if (!$post) {
+        return null;
+    }
+    if (locations_ready()) {
+        $post['audience_label'] = post_audience_label($post);
+    }
+    return $post;
+}
+
+/** Whether the viewer may see (and so react to or comment on) a post. */
+function viewer_can_see_post(int $postId, ?int $viewerId): bool
+{
+    [$visibilitySql, $params] = post_visibility_condition($viewerId);
+    $params['post_id'] = $postId;
+    $stmt = db()->prepare(
+        'SELECT COUNT(*) FROM posts WHERE posts.id = :post_id AND posts.deleted_at IS NULL AND ' . $visibilitySql
+    );
+    $stmt->execute($params);
+    return (int) $stmt->fetchColumn() > 0;
 }
 
 function get_post_comments(int $postId, int $limit = 5): array
@@ -475,7 +566,7 @@ function admin_users(string $search = '', string $status = ''): array
 
 function admin_wallet_transactions(string $search = '', string $type = '', string $balanceType = ''): array
 {
-    $allowedTypes = ['seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request'];
+    $allowedTypes = ['seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request', 'transport_received'];
     $allowedBalances = ['cash', 'gift', 'pending_withdrawal'];
     $presenceSelect = user_presence_select('u');
 

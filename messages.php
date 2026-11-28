@@ -169,7 +169,7 @@ require APP_ROOT . '/app/layout-header.php';
   </div>
 </div>
 
-<div class="card p-4 wallet-panel horizontal-wallet-panel message-wallet-below mt-3">
+<div class="card p-4 wallet-panel horizontal-wallet-panel message-wallet-below mt-3" id="wallet">
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
       <div>
         <span class="tool-eyebrow">Naira wallet</span>
@@ -238,6 +238,7 @@ require APP_ROOT . '/app/layout-header.php';
           </div>
         </div>
         <form method="post" action="<?= e(url('actions/request_withdrawal.php')) ?>">
+          <input type="hidden" name="idempotency_key" value="<?= e(bin2hex(random_bytes(16))) ?>">
           <?= csrf_field() ?>
           <input type="hidden" name="conversation_id" value="<?= (int) $selectedId ?>">
           <div class="row g-2">

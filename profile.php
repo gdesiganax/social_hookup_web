@@ -109,6 +109,23 @@ require APP_ROOT . '/app/layout-header.php';
               <?php endforeach; ?>
             </select>
           </div>
+          <?php if (locations_ready()): ?>
+            <div class="col-12">
+              <label class="form-label fw-semibold">My location</label>
+              <?= location_picker_html(['location_country_code', 'location_region', 'location_locality'],
+                  [$profile['location_country_code'] ?? 'NG', $profile['location_region'] ?? null, $profile['location_locality'] ?? null], false) ?>
+              <div class="form-text">Used to show you posts shared with your state or LGA.</div>
+            </div>
+          <?php endif; ?>
+          <?php if (array_key_exists('show_wallet_balance', $profile)): ?>
+            <div class="col-12">
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" name="show_wallet_balance" value="1" id="show_wallet_balance" <?= (int) $profile['show_wallet_balance'] === 1 ? 'checked' : '' ?>>
+                <label class="form-check-label" for="show_wallet_balance">Show my wallet balance on my profile</label>
+              </div>
+              <div class="form-text">Off by default. When off, only you can see your balance.</div>
+            </div>
+          <?php endif; ?>
           <div class="col-12">
             <label class="form-label fw-semibold" for="profile_visibility">Who can view my personal page?</label>
             <select class="form-select" name="profile_visibility" id="profile_visibility" required>
@@ -177,9 +194,9 @@ require APP_ROOT . '/app/layout-header.php';
           <?php foreach ($mediaItems as $item): ?>
             <div class="profile-media-card">
               <?php if ($item['media_type'] === 'video'): ?>
-                <video src="<?= e($item['media_url']) ?>" controls preload="metadata"></video>
+                <video src="<?= e(media_public_url($item['media_url'])) ?>" controls preload="metadata"></video>
               <?php else: ?>
-                <img src="<?= e($item['media_url']) ?>" alt="<?= e($item['caption'] ?: 'Profile media') ?>">
+                <img src="<?= e(media_public_url($item['media_url'])) ?>" alt="<?= e($item['caption'] ?: 'Profile media') ?>">
               <?php endif; ?>
               <div class="p-3">
                 <strong><?= e($item['caption'] ?: ucfirst($item['media_type'])) ?></strong>

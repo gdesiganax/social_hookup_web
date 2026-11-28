@@ -23,8 +23,14 @@ if ($method === 'POST') {
     if ($postId <= 0) {
         api_error('post_id is required.');
     }
-    db()->prepare('INSERT IGNORE INTO post_reactions (post_id, user_id, reaction_type) VALUES (:post_id, :user_id, "like")')
-        ->execute(['post_id' => $postId, 'user_id' => (int) $user['id']]);
+    if (!viewer_can_see_post($postId, (int) $user['id'])) {
+        api_error('Post not found.', 404);
+    }
+    $like = db()->prepare('INSERT IGNORE INTO post_reactions (post_id, user_id, reaction_type) VALUES (:post_id, :user_id, "like")');
+    $like->execute(['post_id' => $postId, 'user_id' => (int) $user['id']]);
+    if ($like->rowCount() > 0) {
+        notify_post_liked($postId, (int) $user['id']);
+    }
     api_json(['ok' => true, 'liked' => true], 201);
 }
 

@@ -1,5 +1,11 @@
 <?php
 $authUser = current_user();
+$headerUnread = 0;
+$headerNotifications = [];
+if ($authUser && notifications_ready()) {
+    $headerUnread = notifications_unread_count((int) $authUser['id']);
+    $headerNotifications = notifications_for_user((int) $authUser['id'], 6);
+}
 $pageTitle = $pageTitle ?? config_value('app.name', 'HookUp');
 $activePage = $activePage ?? '';
 $bodyClass = $bodyClass ?? '';
@@ -36,6 +42,8 @@ $bodyClass = $bodyClass ?? '';
           <li class="nav-item"><a class="nav-link <?= $activePage === 'matches' ? 'active-page' : '' ?>" href="<?= e(url('matches.php')) ?>"><i class="bi bi-people-fill"></i><span>Matches</span></a></li>
           <li class="nav-item"><a class="nav-link <?= $activePage === 'messages' ? 'active-page' : '' ?>" href="<?= e(url('messages.php')) ?>"><i class="bi bi-chat-heart"></i><span>Messages</span></a></li>
           <li class="nav-item"><a class="nav-link <?= $activePage === 'profile' ? 'active-page' : '' ?>" href="<?= e(url('profile.php')) ?>"><i class="bi bi-person-badge"></i><span>Profile</span></a></li>
+          <li class="nav-item"><a class="nav-link <?= $activePage === 'wallet' ? 'active-page' : '' ?>" href="<?= e(url('wallet.php')) ?>"><i class="bi bi-wallet2"></i><span>Wallet</span></a></li>
+          <li class="nav-item"><a class="nav-link <?= $activePage === 'transport' ? 'active-page' : '' ?>" href="<?= e(url('transport.php')) ?>"><i class="bi bi-car-front"></i><span>Transport</span></a></li>
           <?php if (($authUser['role'] ?? '') === 'admin'): ?>
             <li class="nav-item dropdown">
               <a class="nav-link dropdown-toggle <?= strpos($activePage, 'admin') === 0 ? 'active-page' : '' ?>" href="#" role="button" data-bs-toggle="dropdown">
@@ -46,6 +54,7 @@ $bodyClass = $bodyClass ?? '';
                 <li><a class="dropdown-item" href="<?= e(url('admin/users.php')) ?>">Manage Users</a></li>
                 <li><a class="dropdown-item" href="<?= e(url('admin/transactions.php')) ?>">Transactions</a></li>
                 <li><a class="dropdown-item" href="<?= e(url('admin/payment-requests.php')) ?>">Payment Requests</a></li>
+                <li><a class="dropdown-item" href="<?= e(url('admin/transport-payments.php')) ?>">Transport Payments</a></li>
                 <li><hr class="dropdown-divider"></li>
                 <li><a class="dropdown-item" href="<?= e(url('admin/settings.php')) ?>">Settings</a></li>
               </ul>
@@ -53,6 +62,30 @@ $bodyClass = $bodyClass ?? '';
           <?php endif; ?>
         </ul>
         <div class="app-user-area">
+          <div class="dropdown notification-bell" data-notification-bell data-summary-url="<?= e(url('actions/notification_summary.php')) ?>" data-read-url="<?= e(url('actions/notifications_read.php')) ?>">
+            <a class="btn btn-light rounded-pill position-relative notification-bell-btn <?= $activePage === 'notifications' ? 'active' : '' ?>" href="<?= e(url('notifications.php')) ?>" role="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" aria-label="Notifications">
+              <i class="bi bi-bell<?= $headerUnread > 0 ? '-fill' : '' ?>" data-bell-icon></i>
+              <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger <?= $headerUnread > 0 ? '' : 'd-none' ?>" data-unread-badge><?= $headerUnread > 99 ? '99+' : (int) $headerUnread ?></span>
+            </a>
+            <div class="dropdown-menu dropdown-menu-end notification-menu p-0">
+              <div class="d-flex justify-content-between align-items-center px-3 py-2 border-bottom">
+                <strong>Notifications</strong>
+                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none <?= $headerUnread > 0 ? '' : 'd-none' ?>" data-mark-all-read>Mark all read</button>
+              </div>
+              <div data-notification-items>
+                <?php foreach ($headerNotifications as $item): ?>
+                  <a class="dropdown-item notification-menu-item <?= $item['is_read'] ? '' : 'is-unread' ?>" href="<?= e(url('actions/open_notification.php?id=' . (int) $item['id'])) ?>">
+                    <span class="notification-icon small"><i class="bi <?= e(notification_icon($item)) ?>"></i></span>
+                    <span class="notification-text"><strong><?= e($item['title']) ?></strong><span class="d-block text-truncate"><?= e($item['body']) ?></span><small class="text-muted"><?= e(time_ago($item['created_at'])) ?> ago</small></span>
+                  </a>
+                <?php endforeach; ?>
+                <?php if (!$headerNotifications): ?>
+                  <div class="text-center text-muted small py-4">No notifications yet.</div>
+                <?php endif; ?>
+              </div>
+              <a class="d-block text-center py-2 border-top small text-decoration-none" href="<?= e(url('notifications.php')) ?>">View all notifications</a>
+            </div>
+          </div>
           <a href="<?= e(url('profile.php')) ?>" class="app-user-chip">
             <?= profile_avatar($authUser, 'profile-avatar', ['alt' => 'My avatar']) ?>
             <span class="fw-semibold d-none d-lg-block"><?= e($authUser['display_name'] ?: $authUser['email']) ?></span>

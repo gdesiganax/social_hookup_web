@@ -21,5 +21,6 @@ $stmt->execute([
     'sender_id' => (int) $user['id'],
     'body' => $body,
 ]);
+notify_new_message($conversationId, (int) db()->lastInsertId(), (int) $user['id'], $body);
 
 redirect('messages.php?conversation_id=' . $conversationId);

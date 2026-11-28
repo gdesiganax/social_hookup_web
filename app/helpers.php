@@ -272,9 +272,16 @@ function db_column_exists(string $table, string $column): bool
     }
 
     try {
-        $stmt = db()->prepare("SHOW COLUMNS FROM `{$table}` LIKE :column");
-        $stmt->execute(['column' => $column]);
-        $cache[$key] = (bool) $stmt->fetch();
+        // `SHOW COLUMNS ... LIKE ?` cannot be prepared natively (the PDO
+        // connection disables emulated prepares), which made this check always
+        // fail. information_schema accepts normal placeholders.
+        $stmt = db()->prepare(
+            'SELECT 1 FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table_name AND COLUMN_NAME = :column_name
+             LIMIT 1'
+        );
+        $stmt->execute(['table_name' => $table, 'column_name' => $column]);
+        $cache[$key] = (bool) $stmt->fetchColumn();
     } catch (Throwable $e) {
         $cache[$key] = false;
     }
@@ -304,7 +311,12 @@ function mark_user_seen(int $userId): void
         return;
     }
 
-    db()->prepare('UPDATE users SET last_seen_at = NOW() WHERE id = :id')->execute(['id' => $userId]);
+    // API clients do not keep a PHP session, so the session throttle above does
+    // not apply to them; the WHERE clause limits writes to one per minute.
+    db()->prepare(
+        'UPDATE users SET last_seen_at = NOW()
+         WHERE id = :id AND (last_seen_at IS NULL OR last_seen_at < NOW() - INTERVAL 60 SECOND)'
+    )->execute(['id' => $userId]);
     $_SESSION['_last_seen_marked_at'] = time();
 }
 
@@ -325,9 +337,79 @@ function profile_is_online(array $profile): bool
     return $timestamp !== false && $timestamp >= time() - 300;
 }
 
+/**
+ * Turns a stored upload reference into a URL that works on the current host.
+ *
+ * Older uploads were saved as absolute URLs containing the host that handled
+ * the upload (for example http://localhost/Hookup/assets/uploads/...). Those
+ * URLs break as soon as the database is used from another host (production,
+ * an emulator, a phone on the LAN). Anything that points at our own
+ * `assets/uploads/` folder - a relative path, or an absolute URL on a local
+ * development host - is rebuilt against the current app base URL. External
+ * URLs (CDNs, avatar services) are returned unchanged.
+ */
+function media_public_url(?string $value): string
+{
+    $value = trim((string) $value);
+    if ($value === '') {
+        return '';
+    }
+
+    $path = $value;
+    $host = '';
+    if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $value)) {
+        $parts = parse_url($value);
+        if ($parts === false) {
+            return $value;
+        }
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $path = (string) ($parts['path'] ?? '');
+        if (isset($parts['query'])) {
+            $path .= '?' . $parts['query'];
+        }
+    }
+
+    $position = strpos($path, 'assets/uploads/');
+    if ($position === false) {
+        return $value;
+    }
+
+    $configuredHost = strtolower((string) (parse_url(configured_app_url(), PHP_URL_HOST) ?: ''));
+    $localHosts = ['localhost', '127.0.0.1', '::1', '[::1]', '10.0.2.2'];
+    $isOwnUpload = $host === ''
+        || in_array($host, $localHosts, true)
+        || ($configuredHost !== '' && $host === $configuredHost)
+        || $host === strtolower(preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? '')) ?: '');
+    if (!$isOwnUpload) {
+        return $value;
+    }
+
+    return url(substr($path, $position));
+}
+
+/**
+ * Recursively normalizes media URL fields in an API payload.
+ */
+function normalize_media_fields($data)
+{
+    if (!is_array($data)) {
+        return $data;
+    }
+
+    foreach ($data as $key => $value) {
+        if (is_array($value)) {
+            $data[$key] = normalize_media_fields($value);
+        } elseif (is_string($value) && in_array($key, ['avatar_url', 'media_url', 'image_url', 'photo_url'], true)) {
+            $data[$key] = media_public_url($value);
+        }
+    }
+
+    return $data;
+}
+
 function avatar_src(array $profile): string
 {
-    $src = trim((string) ($profile['avatar_url'] ?? ''));
+    $src = media_public_url((string) ($profile['avatar_url'] ?? ''));
     if ($src !== '') {
         return $src;
     }

@@ -28,6 +28,11 @@ require APP_ROOT . '/app/layout-header.php';
         <?php endforeach; ?>
       </select>
     </div>
+    <div class="mb-4">
+      <label class="form-label fw-semibold" for="transport_commission_percent">Transport payment commission (%)</label>
+      <input type="number" class="form-control" name="transport_commission_percent" id="transport_commission_percent" min="0" max="50" step="0.5" value="<?= e(get_setting('transport_commission_percent', '')) ?>" placeholder="<?= e((string) config_value('transport.commission_percent', 10)) ?> (from TRANSPORT_COMMISSION_PERCENT)">
+      <div class="form-text">Kept by the platform from each transport fare. Leave empty to use the environment value. Changes apply to new payments only.</div>
+    </div>
     <div class="form-check form-switch mb-4">
       <input class="form-check-input" type="checkbox" name="maintenance_mode" value="1" id="maintenanceMode" <?= get_setting('maintenance_mode', '0') === '1' ? 'checked' : '' ?>>
       <label class="form-check-label" for="maintenanceMode">Enable maintenance mode</label>

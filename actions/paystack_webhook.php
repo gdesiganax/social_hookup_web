@@ -25,8 +25,9 @@ if (!is_array($event)) {
 if (($event['event'] ?? '') === 'charge.success') {
     $reference = (string) ($event['data']['reference'] ?? '');
     try {
-        verify_paystack_wallet_topup($reference);
+        verify_paystack_reference($reference);
     } catch (Throwable $e) {
+        error_log('Paystack webhook failed for ' . $reference . ': ' . $e->getMessage());
         http_response_code(500);
         exit('Webhook processing failed.');
     }

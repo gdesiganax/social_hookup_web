@@ -214,6 +214,12 @@ function api_handle_resource(array $config): void
         api_error('Admin access required.', 403);
     }
 
+    // Money tables: members may read their own rows, but balances, payment
+    // states and withdrawal states change only through the dedicated actions.
+    if (!empty($config['admin_write']) && $method !== 'GET' && !api_is_admin($user)) {
+        api_error('Admin access required.', 403);
+    }
+
     if ($method === 'GET') {
         if ($id > 0) {
             api_get_resource($config, $user, $id);

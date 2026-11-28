@@ -17,7 +17,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
 function api_json($data, int $status = 200): never
 {
     http_response_code($status);
-    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    // Stored upload URLs may contain the host that handled the upload;
+    // rewrite them for the host serving this request.
+    echo json_encode(normalize_media_fields($data), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     exit;
 }
 

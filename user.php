@@ -43,6 +43,10 @@ require APP_ROOT . '/app/layout-header.php';
     </h1>
     <p class="mb-2">@<?= e($profile['username']) ?> · <?= e($profile['city']) ?></p>
     <p class="mb-3"><?= e($profile['bio']) ?></p>
+    <?php if (!$isOwner && (int) ($profile['show_wallet_balance'] ?? 0) === 1): ?>
+      <?php $publicWallet = ensure_wallet_account((int) $profile['user_id']); ?>
+      <p class="mb-3 small"><i class="bi bi-wallet2 me-1"></i>Wallet: <?= e(money_naira((float) $publicWallet['cash_balance'])) ?> cash · <?= e(money_naira((float) $publicWallet['gift_balance'])) ?> gifts</p>
+    <?php endif; ?>
     <div class="d-flex flex-wrap gap-2">
       <?php foreach ($interests as $interest): ?>
         <span class="badge bg-light text-dark px-3 py-2 rounded-pill"><?= e($interest) ?></span>
@@ -65,9 +69,9 @@ require APP_ROOT . '/app/layout-header.php';
       <?php foreach ($mediaItems as $item): ?>
         <article class="profile-media-card">
           <?php if ($item['media_type'] === 'video'): ?>
-            <video src="<?= e($item['media_url']) ?>" controls preload="metadata"></video>
+            <video src="<?= e(media_public_url($item['media_url'])) ?>" controls preload="metadata"></video>
           <?php else: ?>
-            <img src="<?= e($item['media_url']) ?>" alt="<?= e($item['caption'] ?: 'Profile media') ?>">
+            <img src="<?= e(media_public_url($item['media_url'])) ?>" alt="<?= e($item['caption'] ?: 'Profile media') ?>">
           <?php endif; ?>
           <div class="p-3">
             <strong><?= e($item['caption'] ?: ucfirst($item['media_type'])) ?></strong>

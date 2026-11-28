@@ -1,7 +1,7 @@
 <?php
 require dirname(__DIR__) . '/app/bootstrap.php';
 
-require_admin();
+$admin = require_admin();
 require_post();
 
 $requestId = int_input('request_id');
@@ -12,6 +12,10 @@ if ($requestId <= 0 || !in_array($action, ['approve', 'reject', 'paid'], true)) 
     redirect('admin/payment-requests.php');
 }
 
+$notifyStatus = null;
+$hasReviewer = db_column_exists('withdrawal_requests', 'reviewed_by');
+$reviewerSql = $hasReviewer ? ', reviewed_by = :reviewed_by' : '';
+$reviewerParam = $hasReviewer ? ['reviewed_by' => (int) $admin['id']] : [];
 db()->beginTransaction();
 
 try {
@@ -39,10 +43,11 @@ try {
             throw new RuntimeException('Only pending requests can be approved.');
         }
 
-        db()->prepare('UPDATE withdrawal_requests SET status = "approved", reviewed_at = NOW() WHERE id = :id')->execute([
+        db()->prepare('UPDATE withdrawal_requests SET status = "approved", reviewed_at = NOW()' . $reviewerSql . ' WHERE id = :id')->execute([
             'id' => $requestId,
-        ]);
+        ] + $reviewerParam);
         flash('success', 'Payment request approved.');
+        $notifyStatus = 'approved';
     } elseif ($action === 'paid') {
         if (!in_array($currentStatus, ['pending', 'approved'], true)) {
             throw new RuntimeException('Only pending or approved requests can be marked paid.');
@@ -60,19 +65,13 @@ try {
             'id' => $walletAccountId,
         ]);
 
-        db()->prepare(
-            'INSERT INTO wallet_transactions (wallet_account_id, transaction_type, amount, balance_type, description)
-             VALUES (:wallet_account_id, "withdrawal_request", :amount, "pending_withdrawal", :description)'
-        )->execute([
-            'wallet_account_id' => $walletAccountId,
-            'amount' => -$amount,
-            'description' => 'Withdrawal paid by admin',
-        ]);
+        wallet_ledger($walletAccountId, 'withdrawal_request', -$amount, 'pending_withdrawal', 'Withdrawal paid by admin', withdrawal_reference($requestId));
 
-        db()->prepare('UPDATE withdrawal_requests SET status = "paid", reviewed_at = NOW() WHERE id = :id')->execute([
+        db()->prepare('UPDATE withdrawal_requests SET status = "paid", reviewed_at = NOW()' . $reviewerSql . ' WHERE id = :id')->execute([
             'id' => $requestId,
-        ]);
+        ] + $reviewerParam);
         flash('success', 'Payment request marked as paid.');
+        $notifyStatus = 'paid';
     } elseif ($action === 'reject') {
         if (!in_array($currentStatus, ['pending', 'approved'], true)) {
             throw new RuntimeException('Only pending or approved requests can be rejected.');
@@ -92,30 +91,31 @@ try {
             'id' => $walletAccountId,
         ]);
 
-        $ledger = db()->prepare(
-            'INSERT INTO wallet_transactions (wallet_account_id, transaction_type, amount, balance_type, description)
-             VALUES (:wallet_account_id, "withdrawal_request", :amount, :balance_type, :description)'
-        );
-        $ledger->execute([
-            'wallet_account_id' => $walletAccountId,
-            'amount' => -$amount,
-            'balance_type' => 'pending_withdrawal',
-            'description' => 'Withdrawal request rejected by admin',
-        ]);
-        $ledger->execute([
-            'wallet_account_id' => $walletAccountId,
-            'amount' => $amount,
-            'balance_type' => 'cash',
-            'description' => 'Rejected withdrawal returned to cash wallet',
-        ]);
+        wallet_ledger($walletAccountId, 'withdrawal_request', -$amount, 'pending_withdrawal', 'Withdrawal request rejected by admin', withdrawal_reference($requestId));
+        wallet_ledger($walletAccountId, 'withdrawal_request', $amount, 'cash', 'Rejected withdrawal returned to cash wallet', withdrawal_reference($requestId));
 
-        db()->prepare('UPDATE withdrawal_requests SET status = "rejected", reviewed_at = NOW() WHERE id = :id')->execute([
+        db()->prepare('UPDATE withdrawal_requests SET status = "rejected", reviewed_at = NOW()' . $reviewerSql . ' WHERE id = :id')->execute([
             'id' => $requestId,
-        ]);
+        ] + $reviewerParam);
         flash('success', 'Payment request rejected and funds returned.');
+        $notifyStatus = 'rejected';
     }
 
     db()->commit();
+    if ($notifyStatus !== null) {
+        notify_withdrawal_status($requestId, $notifyStatus);
+    }
+    if ($notifyStatus === 'paid' || $notifyStatus === 'rejected') {
+        notify_admins_financial('Withdrawal ' . $notifyStatus . ': ' . naira($amount), 'A withdrawal request was ' . $notifyStatus . ' by an administrator.', [
+            'Type' => 'Withdrawal',
+            'Status' => ucfirst($notifyStatus),
+            'User' => admin_user_label((int) $request['user_id']),
+            'Amount' => naira($amount),
+            'Payout method' => (string) $request['payout_method'],
+            'Reviewed by' => admin_user_label((int) $admin['id']),
+            'Reference' => withdrawal_reference($requestId),
+        ]);
+    }
 } catch (Throwable $e) {
     if (db()->inTransaction()) {
         db()->rollBack();

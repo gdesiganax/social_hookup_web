@@ -25,6 +25,20 @@ if ($avatarUrl !== '' && !filter_var($avatarUrl, FILTER_VALIDATE_URL)) {
     redirect('profile.php');
 }
 
+$location = null;
+if (locations_ready() && array_key_exists('location_country_code', $_POST)) {
+    try {
+        $location = normalize_location($_POST['location_country_code'], $_POST['location_region'] ?? null, $_POST['location_locality'] ?? null);
+        if ($location['region'] === null) {
+            throw new InvalidArgumentException('Choose your state.');
+        }
+    } catch (InvalidArgumentException $e) {
+        flash('danger', $e->getMessage());
+        redirect('profile.php');
+    }
+}
+$showWallet = isset($_POST['show_wallet_balance']) ? 1 : 0;
+
 try {
     $avatarUpload = save_uploaded_media('avatar_file', 'avatars', true);
     if ($avatarUpload) {
@@ -56,6 +70,22 @@ try {
         'bio' => $bio,
         'user_id' => (int) $user['id'],
     ]);
+
+    if ($location !== null) {
+        db()->prepare(
+            'UPDATE profiles SET location_country_code = :country, location_region = :region, location_locality = :locality
+             WHERE user_id = :user_id'
+        )->execute([
+            'country' => $location['country_code'],
+            'region' => $location['region'],
+            'locality' => $location['locality'],
+            'user_id' => (int) $user['id'],
+        ]);
+    }
+    if (db_column_exists('profiles', 'show_wallet_balance')) {
+        db()->prepare('UPDATE profiles SET show_wallet_balance = :show WHERE user_id = :user_id')
+            ->execute(['show' => $showWallet, 'user_id' => (int) $user['id']]);
+    }
 
     db()->prepare('DELETE FROM profile_interests WHERE user_id = :id')->execute(['id' => (int) $user['id']]);
     if ($interestIds) {

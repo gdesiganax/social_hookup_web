@@ -4,7 +4,7 @@ require __DIR__ . '/app/bootstrap.php';
 $user = require_auth();
 $quickMatches = get_public_profiles((int) $user['id'], 8);
 $postPageSize = 5;
-$posts = get_posts($postPageSize + 1);
+$posts = get_posts($postPageSize + 1, 0, (int) $user['id']);
 $hasMorePosts = count($posts) > $postPageSize;
 $posts = array_slice($posts, 0, $postPageSize);
 $dates = get_upcoming_dates((int) $user['id']);
@@ -41,9 +41,25 @@ $discoverUrl = 'index.php?meet=' . rawurlencode((string) ($user['looking_for'] ?
           <span class="text-muted small">General posts are visible to all signed-in members.</span>
         </div>
       </div>
-      <form method="post" action="<?= e(url('actions/create_post.php')) ?>" enctype="multipart/form-data">
+      <form method="post" action="<?= e(url('actions/create_post.php')) ?>" enctype="multipart/form-data" data-audience-form>
         <?= csrf_field() ?>
         <textarea class="form-control mb-3" name="body" rows="3" maxlength="1000" placeholder="Coffee plans, weekend ideas, a date spot you loved..." required></textarea>
+        <?php if (locations_ready()): ?>
+          <div class="mb-3">
+            <span class="form-label small fw-semibold d-block mb-1">Who can see this?</span>
+            <div class="btn-group" role="group" aria-label="Post audience">
+              <input type="radio" class="btn-check" name="audience" id="audience_general" value="general" checked>
+              <label class="btn btn-outline-primary btn-sm" for="audience_general"><i class="bi bi-globe me-1"></i>General community</label>
+              <input type="radio" class="btn-check" name="audience" id="audience_location" value="location">
+              <label class="btn btn-outline-primary btn-sm" for="audience_location"><i class="bi bi-geo-alt me-1"></i>Location</label>
+            </div>
+            <div class="mt-2 d-none" data-audience-location>
+              <?= location_picker_html(['target_country_code', 'target_region', 'target_locality'],
+                  [$user['location_country_code'] ?? 'NG', $user['location_region'] ?? null, null], true) ?>
+              <div class="form-text">Leave the state as "All of Nigeria" for a Nigeria-wide post, or pick a state and optionally one LGA.</div>
+            </div>
+          </div>
+        <?php endif; ?>
         <div class="post-upload-row mb-3">
           <label class="post-upload-tile" for="post_media">
             <i class="bi bi-image"></i>

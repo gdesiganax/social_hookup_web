@@ -83,6 +83,58 @@ if ($action === 'me' && api_method() === 'GET') {
     api_json(['ok' => true, 'user' => api_public_user(api_auth_user(true))]);
 }
 
+// --- Push notification device registration and preferences -----------------
+
+if ($action === 'register_device' && api_method() === 'POST') {
+    $user = api_auth_user(true);
+    if (!push_tables_ready()) {
+        api_error('Push notifications are not enabled on this server.', 503);
+    }
+    $input = api_input();
+    try {
+        push_register_device((int) $user['id'], (string) ($input['token'] ?? ''), (string) ($input['platform'] ?? 'android'));
+    } catch (InvalidArgumentException $e) {
+        api_error($e->getMessage(), 422);
+    }
+    api_json(['ok' => true]);
+}
+
+if ($action === 'logout' && api_method() === 'POST') {
+    // API tokens are stateless; logging out removes this device's push token so
+    // the signed-out device stops receiving notifications for this account.
+    $user = api_auth_user(true);
+    $deviceToken = trim((string) (api_input()['device_token'] ?? ''));
+    if ($deviceToken !== '' && push_tables_ready()) {
+        push_unregister_device((int) $user['id'], $deviceToken);
+    }
+    api_json(['ok' => true]);
+}
+
+if ($action === 'notification_preferences') {
+    $user = api_auth_user(true);
+    if (!push_tables_ready()) {
+        api_error('Push notifications are not enabled on this server.', 503);
+    }
+
+    if (api_method() === 'POST' || api_method() === 'PATCH') {
+        $input = api_input();
+        if (!array_key_exists('engagement_notifications_enabled', $input)) {
+            api_error('engagement_notifications_enabled is required.');
+        }
+        $enabled = filter_var($input['engagement_notifications_enabled'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0;
+        db()->prepare('UPDATE users SET engagement_notifications_enabled = :enabled WHERE id = :id')
+            ->execute(['enabled' => $enabled, 'id' => (int) $user['id']]);
+    } elseif (api_method() !== 'GET') {
+        api_error('Method not allowed.', 405);
+    }
+
+    $stmt = db()->prepare('SELECT engagement_notifications_enabled FROM users WHERE id = :id');
+    $stmt->execute(['id' => (int) $user['id']]);
+    api_json(['ok' => true, 'data' => [
+        'engagement_notifications_enabled' => (bool) $stmt->fetchColumn(),
+    ]]);
+}
+
 api_handle_resource([
     'table' => 'users',
     'primary_key' => 'id',

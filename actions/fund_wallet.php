@@ -4,9 +4,9 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 $user = require_auth();
 require_post();
 
-$amount = round((float) ($_POST['amount'] ?? 0), 2);
+$amount = $_POST['amount'] ?? '';
 $conversationId = int_input('conversation_id');
-$redirectBack = 'messages.php' . ($conversationId ? '?conversation_id=' . $conversationId : '');
+$redirectBack = ($_POST['return'] ?? '') === 'wallet' ? 'wallet.php' : 'messages.php' . ($conversationId ? '?conversation_id=' . $conversationId : '');
 
 try {
     $topup = create_wallet_topup($user, $amount);
@@ -16,6 +16,6 @@ try {
     header('Location: ' . $topup['authorization_url']);
     exit;
 } catch (Throwable $e) {
-    flash('danger', $e instanceof RuntimeException ? $e->getMessage() : 'Wallet funding could not be started.');
+    flash('danger', $e instanceof RuntimeException || $e instanceof InvalidArgumentException ? $e->getMessage() : 'Wallet funding could not be started.');
     redirect($redirectBack);
 }

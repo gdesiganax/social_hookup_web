@@ -31,6 +31,7 @@ if ($action === 'activate') {
         'admin_id' => (int) $admin['id'],
         'id' => $userId,
     ]);
+    notify_verification_result($userId, true);
     flash('success', 'User verification approved.');
 } elseif ($action === 'reject_verification') {
     $reason = text_input('rejection_reason', 255) ?: 'Verification details could not be approved.';
@@ -44,6 +45,7 @@ if ($action === 'activate') {
         'admin_id' => (int) $admin['id'],
         'id' => $userId,
     ]);
+    notify_verification_result($userId, false, $reason);
     flash('success', 'User verification rejected.');
 } else {
     flash('danger', 'Invalid admin action.');

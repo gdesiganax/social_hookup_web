@@ -19,11 +19,17 @@ if ($action === 'match' && api_method() === 'POST') {
     }
     $first = min((int) $user['id'], $otherUserId);
     $second = max((int) $user['id'], $otherUserId);
+    $existing = db()->prepare('SELECT status FROM matches WHERE user_one_id = :one AND user_two_id = :two LIMIT 1');
+    $existing->execute(['one' => $first, 'two' => $second]);
+    $wasMatched = $existing->fetchColumn() === 'matched';
     db()->prepare(
         'INSERT INTO matches (user_one_id, user_two_id, status, matched_at)
          VALUES (:one, :two, "matched", NOW())
          ON DUPLICATE KEY UPDATE status = "matched", matched_at = NOW(), updated_at = NOW()'
     )->execute(['one' => $first, 'two' => $second]);
+    if (!$wasMatched) {
+        notify_new_match((int) $user['id'], $otherUserId);
+    }
     api_json(['ok' => true, 'matched' => true], 201);
 }
 

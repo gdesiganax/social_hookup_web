@@ -28,7 +28,9 @@ if (api_method() === 'POST') {
     }
     db()->prepare('INSERT INTO messages (conversation_id, sender_id, body) VALUES (:conversation_id, :sender_id, :body)')
         ->execute(['conversation_id' => $conversationId, 'sender_id' => (int) $user['id'], 'body' => mb_substr($body, 0, 2000)]);
-    api_json(['ok' => true, 'id' => (int) db()->lastInsertId()], 201);
+    $messageId = (int) db()->lastInsertId();
+    notify_new_message($conversationId, $messageId, (int) $user['id'], $body);
+    api_json(['ok' => true, 'id' => $messageId], 201);
 }
 
 api_handle_resource([

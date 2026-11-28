@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS profiles (
   username VARCHAR(40) NOT NULL UNIQUE,
   age TINYINT UNSIGNED NOT NULL,
   city VARCHAR(120) NOT NULL,
+  location_country_code CHAR(2) NULL,
+  location_region VARCHAR(120) NULL,
+  location_locality VARCHAR(120) NULL,
   gender ENUM('female', 'male', 'non_binary') NOT NULL DEFAULT 'female',
   looking_for ENUM('female', 'male', 'everyone') NOT NULL DEFAULT 'everyone',
   profile_visibility ENUM('public', 'matches', 'private') NOT NULL DEFAULT 'public',
@@ -39,7 +42,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   CONSTRAINT fk_profiles_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   INDEX idx_profiles_city (city),
   INDEX idx_profiles_gender (gender),
-  INDEX idx_profiles_featured (is_featured)
+  INDEX idx_profiles_featured (is_featured),
+  INDEX idx_profiles_location (location_country_code, location_region, location_locality)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS profile_media (
@@ -146,12 +150,17 @@ CREATE TABLE IF NOT EXISTS posts (
   body TEXT NOT NULL,
   media_type ENUM('image', 'video') NULL,
   media_url VARCHAR(700) NULL,
+  audience ENUM('general', 'location') NOT NULL DEFAULT 'general',
+  target_country_code CHAR(2) NULL,
+  target_region VARCHAR(120) NULL,
+  target_locality VARCHAR(120) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_at DATETIME NULL,
   CONSTRAINT fk_posts_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   INDEX idx_posts_created (created_at),
-  INDEX idx_posts_deleted (deleted_at)
+  INDEX idx_posts_deleted (deleted_at),
+  INDEX idx_posts_audience (audience, target_country_code, target_region, target_locality)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS post_reactions (
@@ -221,7 +230,7 @@ CREATE TABLE IF NOT EXISTS wallet_transactions (
   wallet_account_id BIGINT UNSIGNED NOT NULL,
   related_user_id BIGINT UNSIGNED NULL,
   gift_purchase_id BIGINT UNSIGNED NULL,
-  transaction_type ENUM('seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request') NOT NULL,
+  transaction_type ENUM('seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request', 'transport_received') NOT NULL,
   amount DECIMAL(12,2) NOT NULL,
   balance_type ENUM('cash', 'gift', 'pending_withdrawal') NOT NULL,
   description VARCHAR(255) NOT NULL,
@@ -265,6 +274,55 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
   CONSTRAINT fk_withdrawals_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_withdrawals_wallet FOREIGN KEY (wallet_account_id) REFERENCES wallet_accounts(id) ON DELETE CASCADE,
   INDEX idx_withdrawals_status (status)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS transport_payments (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  payer_id BIGINT UNSIGNED NOT NULL,
+  recipient_id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NULL,
+  -- Fare chosen by the payer. The recipient receives amount - commission.
+  amount DECIMAL(12,2) NOT NULL,
+  commission_percent DECIMAL(5,2) NOT NULL,
+  commission_amount DECIMAL(12,2) NOT NULL,
+  recipient_amount DECIMAL(12,2) NOT NULL,
+  -- Card processing fee added on top for the payer (same rule as wallet top-ups).
+  processing_fee DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  payable_amount DECIMAL(12,2) NOT NULL,
+  reference VARCHAR(80) NOT NULL UNIQUE,
+  access_code VARCHAR(120) NULL,
+  authorization_url VARCHAR(700) NULL,
+  status ENUM('initiated', 'paid', 'awaiting_arrival', 'released', 'refunded', 'disputed', 'failed', 'cancelled') NOT NULL DEFAULT 'initiated',
+  paystack_status VARCHAR(80) NULL,
+  provider_payload JSON NULL,
+  -- Shown only to the payer, who gives it to the recipient on arrival.
+  arrival_code CHAR(6) NULL,
+  arrival_code_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  dispute_reason VARCHAR(255) NULL,
+  disputed_by BIGINT UNSIGNED NULL,
+  resolution_note VARCHAR(255) NULL,
+  resolved_by BIGINT UNSIGNED NULL,
+  paid_at DATETIME NULL,
+  arrival_confirmed_at DATETIME NULL,
+  released_at DATETIME NULL,
+  refunded_at DATETIME NULL,
+  disputed_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_transport_payer FOREIGN KEY (payer_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_transport_recipient FOREIGN KEY (recipient_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_transport_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL,
+  CONSTRAINT fk_transport_disputed_by FOREIGN KEY (disputed_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_transport_resolved_by FOREIGN KEY (resolved_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT chk_transport_distinct CHECK (payer_id <> recipient_id),
+  CONSTRAINT chk_transport_amounts CHECK (
+    amount > 0 AND commission_amount >= 0 AND recipient_amount > 0
+    AND commission_amount + recipient_amount = amount
+    AND payable_amount >= amount
+  ),
+  INDEX idx_transport_payer (payer_id, created_at),
+  INDEX idx_transport_recipient (recipient_id, created_at),
+  INDEX idx_transport_status (status)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS dates (

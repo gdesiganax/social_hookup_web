@@ -23,7 +23,10 @@ function paystack_request(string $method, string $endpoint, ?array $payload = nu
         throw new RuntimeException('PHP cURL is required for Paystack payments.');
     }
 
-    $ch = curl_init('https://api.paystack.co' . $endpoint);
+    // PAYSTACK_BASE_URL exists only so the payment flow can be tested against
+    // a local mock; leave it unset in production.
+    $baseUrl = rtrim((string) (getenv('PAYSTACK_BASE_URL') ?: 'https://api.paystack.co'), '/');
+    $ch = curl_init($baseUrl . $endpoint);
     $headers = [
         'Authorization: Bearer ' . $secret,
         'Cache-Control: no-cache',
@@ -61,12 +64,10 @@ function paystack_request(string $method, string $endpoint, ?array $payload = nu
     return $response;
 }
 
-function create_wallet_topup(array $user, float $amount): array
+function create_wallet_topup(array $user, $amount): array
 {
-    $amount = round($amount, 2);
-    if ($amount < 100) {
-        throw new RuntimeException('Enter at least 100 naira to fund your wallet.');
-    }
+    $limits = wallet_topup_limits();
+    $amount = parse_money_amount($amount, $limits['min'], $limits['max'], 'top-up amount');
 
     $fee = paystack_fee_for($amount);
     $payable = round($amount + $fee, 2);
@@ -154,11 +155,19 @@ function verify_paystack_wallet_topup(string $reference): bool
 
         $expectedKobo = (int) round((float) $topup['payable_amount'] * 100);
         $paidKobo = (int) ($data['amount'] ?? 0);
+        $currency = strtoupper((string) ($data['currency'] ?? 'NGN'));
+        $referenceMatches = (string) ($data['reference'] ?? '') === $reference;
+        $verified = $paystackStatus === 'success' && $referenceMatches && $currency === 'NGN' && $paidKobo >= $expectedKobo;
 
-        if ($paystackStatus !== 'success' || $paidKobo < $expectedKobo) {
+        if (!$verified) {
+            // Only a definitive answer marks the top-up failed; "abandoned" or
+            // "ongoing" checkouts stay pending and can still succeed later.
+            // Nothing is ever credited here.
+            $definitive = in_array($paystackStatus, ['failed', 'reversed'], true) || $paystackStatus === 'success';
             db()->prepare(
-                'UPDATE wallet_topups SET status = "failed", paystack_status = :paystack_status, provider_payload = :payload WHERE id = :id'
+                'UPDATE wallet_topups SET status = IF(:definitive = 1, "failed", status), paystack_status = :paystack_status, provider_payload = :payload WHERE id = :id'
             )->execute([
+                'definitive' => $definitive ? 1 : 0,
                 'paystack_status' => $paystackStatus ?: 'not_successful',
                 'payload' => json_encode($response),
                 'id' => (int) $topup['id'],
@@ -167,31 +176,13 @@ function verify_paystack_wallet_topup(string $reference): bool
             return false;
         }
 
-        db()->prepare('INSERT IGNORE INTO wallet_accounts (user_id) VALUES (:user_id)')->execute([
-            'user_id' => (int) $topup['user_id'],
-        ]);
-
-        $walletStmt = db()->prepare('SELECT * FROM wallet_accounts WHERE user_id = :user_id LIMIT 1 FOR UPDATE');
-        $walletStmt->execute(['user_id' => (int) $topup['user_id']]);
-        $wallet = $walletStmt->fetch();
-        if (!$wallet) {
-            throw new RuntimeException('Wallet account could not be loaded.');
-        }
-
+        $wallet = wallet_lock((int) $topup['user_id']);
         $creditAmount = (float) $topup['amount'];
         db()->prepare('UPDATE wallet_accounts SET cash_balance = cash_balance + :amount WHERE id = :id')->execute([
             'amount' => $creditAmount,
             'id' => (int) $wallet['id'],
         ]);
-
-        db()->prepare(
-            'INSERT INTO wallet_transactions (wallet_account_id, transaction_type, amount, balance_type, description)
-             VALUES (:wallet_account_id, "wallet_funding", :amount, "cash", :description)'
-        )->execute([
-            'wallet_account_id' => (int) $wallet['id'],
-            'amount' => $creditAmount,
-            'description' => 'Wallet funded via Paystack (' . $reference . ')',
-        ]);
+        wallet_ledger((int) $wallet['id'], 'wallet_funding', $creditAmount, 'cash', 'Wallet funded via Paystack (' . $reference . ')', $reference);
 
         db()->prepare(
             'UPDATE wallet_topups
@@ -211,4 +202,45 @@ function verify_paystack_wallet_topup(string $reference): bool
         }
         throw $e;
     }
+}
+
+/**
+ * Used by api/wallet_topups.php?action=fund (the mobile app). The endpoint
+ * called this function but it did not exist, so app top-ups failed.
+ */
+function initialize_paystack_topup(int $userId, $amount): array
+{
+    $stmt = db()->prepare('SELECT id, email FROM users WHERE id = :id LIMIT 1');
+    $stmt->execute(['id' => $userId]);
+    $user = $stmt->fetch();
+    if (!$user) {
+        throw new RuntimeException('User not found.');
+    }
+    return create_wallet_topup($user, $amount);
+}
+
+/** Verifies a wallet top-up and alerts administrators when it was newly credited. */
+function verify_paystack_wallet_topup_and_notify(string $reference): bool
+{
+    $credited = verify_paystack_wallet_topup($reference);
+    if ($credited) {
+        notify_admins_wallet_topup($reference);
+        notify_wallet_topup($reference);
+    }
+    return $credited;
+}
+
+/**
+ * Routes a Paystack reference to the right verifier. Admin emails are sent
+ * only after Paystack confirms the payment and it is recorded.
+ *
+ * @return array{type: string, newly_paid: bool}
+ */
+function verify_paystack_reference(string $reference): array
+{
+    $reference = trim($reference);
+    if (strpos($reference, 'transport_') === 0) {
+        return ['type' => 'transport', 'newly_paid' => verify_transport_payment_and_notify($reference)];
+    }
+    return ['type' => 'wallet_topup', 'newly_paid' => verify_paystack_wallet_topup_and_notify($reference)];
 }

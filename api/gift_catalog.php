@@ -12,6 +12,7 @@ api_handle_resource([
     'table' => 'gift_catalog',
     'primary_key' => 'id',
     'public_get' => true,
+    'admin_write' => true,
     'filters' => ['id', 'is_active'],
     'create' => ['name', 'icon', 'price', 'redeemable_amount', 'is_active'],
     'update' => ['name', 'icon', 'price', 'redeemable_amount', 'is_active'],

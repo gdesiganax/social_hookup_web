@@ -58,7 +58,7 @@ require APP_ROOT . '/app/layout-header.php';
     <div class="swipe-stage" data-swipe-stage tabindex="0" aria-label="Swipe profile deck">
       <?php foreach ($profiles as $index => $profile): ?>
         <article class="swipe-card <?= $index === 0 ? 'active' : '' ?>" data-swipe-card data-index="<?= (int) $index ?>">
-          <img src="<?= e($profile['avatar_url']) ?>" alt="<?= e($profile['display_name']) ?>">
+          <img src="<?= e(avatar_src($profile)) ?>" alt="<?= e($profile['display_name']) ?>">
           <?php if (profile_is_verified($profile) || profile_is_online($profile)): ?>
             <div class="swipe-card-badges" aria-label="Profile status">
               <?php if (profile_is_verified($profile)): ?><span class="avatar-verified-badge" title="Verified"><i class="bi bi-patch-check-fill"></i></span><?php endif; ?>

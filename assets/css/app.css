@@ -1568,3 +1568,19 @@ a {
     margin-top: 1rem;
   }
 }
+
+/* Notification centre */
+.notification-bell-btn { width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.notification-bell-btn .badge { font-size: .65rem; }
+.notification-menu { width: 360px; max-width: calc(100vw - 2rem); overflow: hidden; }
+.notification-menu-item { display: flex; gap: .75rem; align-items: flex-start; white-space: normal; padding: .65rem 1rem; border-bottom: 1px solid #f4eef7; }
+.notification-menu-item .notification-text { min-width: 0; flex: 1; font-size: .875rem; }
+.notification-menu-item.is-unread, .notification-row.is-unread { background: #fff4f8; }
+.notification-list { overflow: hidden; }
+.notification-row { display: flex; align-items: center; border-bottom: 1px solid #f4eef7; }
+.notification-row:last-child { border-bottom: 0; }
+.notification-link { display: flex; gap: .9rem; align-items: flex-start; flex: 1; padding: 1rem 1.25rem; color: inherit; text-decoration: none; min-width: 0; }
+.notification-link:hover { background: #fdf7fa; }
+.notification-row.is-unread .notification-text strong::after { content: ''; display: inline-block; width: 8px; height: 8px; margin-left: .4rem; border-radius: 50%; background: #e91e63; vertical-align: middle; }
+.notification-icon { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; background: #fce4ec; color: #e91e63; display: inline-flex; align-items: center; justify-content: center; font-size: 1.15rem; }
+.notification-icon.small { width: 34px; height: 34px; font-size: .95rem; }

@@ -15,7 +15,7 @@ $commentsModalId = 'postCommentsModal' . (int) $post['id'];
           <span class="earning-sticker"><i class="bi bi-stars"></i>Future earning eligible</span>
         <?php endif; ?>
       </div>
-      <span class="text-muted small"><?= e(time_ago($post['created_at'])) ?> ago | <i class="bi bi-geo-alt"></i> <?= e($post['city']) ?></span>
+      <span class="text-muted small"><?= e(time_ago($post['created_at'])) ?> ago | <i class="bi bi-geo-alt"></i> <?= e($post['city']) ?><?php if (($post['audience'] ?? 'general') === 'location'): ?> | <i class="bi bi-broadcast" title="Visible to members in this location"></i> <?= e((string) ($post['audience_label'] ?? '')) ?><?php endif; ?></span>
     </div>
   </div>
 
@@ -24,9 +24,9 @@ $commentsModalId = 'postCommentsModal' . (int) $post['id'];
   <?php if (!empty($post['media_url'])): ?>
     <div class="post-media-frame mt-3">
       <?php if (($post['media_type'] ?? '') === 'video'): ?>
-        <video src="<?= e($post['media_url']) ?>" controls preload="metadata"></video>
+        <video src="<?= e(media_public_url($post['media_url'])) ?>" controls preload="metadata"></video>
       <?php else: ?>
-        <img src="<?= e($post['media_url']) ?>" alt="Post media">
+        <img src="<?= e(media_public_url($post['media_url'])) ?>" alt="Post media">
       <?php endif; ?>
     </div>
   <?php endif; ?>

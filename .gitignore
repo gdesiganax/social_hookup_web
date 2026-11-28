@@ -8,3 +8,5 @@
 
 # Block all compressed zip archives
 *.zip
+storage/
+database/

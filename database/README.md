@@ -63,3 +63,37 @@ Default local accounts use the password `password123`:
 - `alex@example.com`
 
 For production, create a dedicated MySQL user with only the privileges this database needs, update `config/config.php`, and replace all seeded passwords.
+
+For engagement push notifications (requires the online-indicator migration above), and to make
+existing upload URLs host independent, run:
+
+```sql
+SOURCE database/migration_2026_11_25_push_notifications.sql;
+```
+
+For location-targeted posts (country / state / LGA) and escrowed transport payments, run:
+
+```sql
+SOURCE database/migration_2026_11_28_post_locations_transport.sql;
+```
+
+It adds location columns to `profiles` and `posts`, creates `transport_payments`, and adds the
+`transport_received` wallet ledger type. Existing posts stay visible to everyone. New environment
+variables are listed in `config/ENVIRONMENT.md`.
+
+For the notification centre (in-app + push for messages, likes, comments, matches, payments, wallet and
+account events) and wallet balance privacy, run after the two migrations above:
+
+```sql
+SOURCE database/migration_2026_11_29_notifications_wallet_privacy.sql;
+```
+
+It creates `notifications`, adds per-category push preferences to `users`, and adds
+`profiles.show_wallet_balance` (hidden by default).
+
+For the wallet security audit (ledger references, withdrawal idempotency keys and reviewer, and
+database CHECKs on withdrawal and top-up amounts), run:
+
+```sql
+SOURCE database/migration_2026_11_30_wallet_audit.sql;
+```

@@ -12,9 +12,7 @@ if ($postId <= 0 || mb_strlen($body) < 1) {
     redirect('dashboard.php');
 }
 
-$postStmt = db()->prepare('SELECT id FROM posts WHERE id = :id AND deleted_at IS NULL LIMIT 1');
-$postStmt->execute(['id' => $postId]);
-if (!$postStmt->fetch()) {
+if (!viewer_can_see_post($postId, (int) $user['id'])) {
     flash('danger', 'That post is no longer available.');
     redirect('dashboard.php');
 }
@@ -25,6 +23,7 @@ $stmt->execute([
     'user_id' => (int) $user['id'],
     'body' => $body,
 ]);
+notify_post_commented($postId, (int) db()->lastInsertId(), (int) $user['id'], $body);
 
 flash('success', 'Comment posted.');
 redirect('dashboard.php');
