@@ -70,10 +70,11 @@ if ($lockHandle === false || !flock($lockHandle, LOCK_EX | LOCK_NB)) {
 }
 
 $now = time();
-$onlineCutoff = date('Y-m-d H:i:s', $now - $onlineMinutes * 60);
-$activeCutoff = date('Y-m-d H:i:s', $now - $activeMinutes * 60);
-$cooldownCutoff = date('Y-m-d H:i:s', $now - $cooldownMinutes * 60);
-$chatCutoff = date('Y-m-d H:i:s', $now - $chatMinutes * 60);
+// Compared with stored DATETIMEs, which are UTC.
+$onlineCutoff = gmdate('Y-m-d H:i:s', $now - $onlineMinutes * 60);
+$activeCutoff = gmdate('Y-m-d H:i:s', $now - $activeMinutes * 60);
+$cooldownCutoff = gmdate('Y-m-d H:i:s', $now - $cooldownMinutes * 60);
+$chatCutoff = gmdate('Y-m-d H:i:s', $now - $chatMinutes * 60);
 
 // Cheap early exit: no notifications when nobody is online.
 $onlineStmt = db()->prepare(

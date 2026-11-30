@@ -29,7 +29,7 @@ function current_user(): ?array
     if ($row) {
         mark_user_seen((int) $row['id']);
         if (db_column_exists('users', 'last_seen_at')) {
-            $row['last_seen_at'] = date('Y-m-d H:i:s');
+            $row['last_seen_at'] = db_now();
         }
     }
     $user = $row ?: null;

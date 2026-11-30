@@ -220,12 +220,97 @@ function table_count(string $table, string $where = '1=1', array $params = []): 
     return (int) $stmt->fetchColumn();
 }
 
-function time_ago(?string $datetime): string
+/*
+ * Time handling. Every DATETIME in the database is UTC (the connection runs
+ * with time_zone = '+00:00'). Convert only when showing a value: pages use the
+ * site time zone (APP_TIMEZONE, Africa/Lagos = WAT) and the browser then
+ * switches <time data-local> tags to the viewer's own zone; the API sends
+ * ISO 8601 UTC ("2026-11-28T19:05:38Z") and the app converts on the phone.
+ */
+
+/** Current UTC time in the database DATETIME format. */
+function db_now(): string
 {
-    if (!$datetime) {
+    return gmdate('Y-m-d H:i:s');
+}
+
+/** Unix timestamp of a stored (UTC) DATETIME, or null. */
+function db_timestamp(?string $value): ?int
+{
+    $value = trim((string) $value);
+    if ($value === '' || strpos($value, '0000-00-00') === 0) {
+        return null;
+    }
+    try {
+        return (new DateTimeImmutable($value, new DateTimeZone('UTC')))->getTimestamp();
+    } catch (Exception $e) {
+        return null;
+    }
+}
+
+/** Stored (UTC) DATETIME as ISO 8601 UTC, e.g. 2026-11-28T19:05:38Z. */
+function iso_utc(?string $value): ?string
+{
+    $timestamp = db_timestamp($value);
+    return $timestamp === null ? null : gmdate('Y-m-d\TH:i:s\Z', $timestamp);
+}
+
+/** Formats a stored (UTC) DATETIME in the site time zone. */
+function local_datetime(?string $value, string $format = 'M j, Y g:ia'): string
+{
+    $timestamp = db_timestamp($value);
+    if ($timestamp === null) {
         return '';
     }
-    $seconds = max(1, time() - strtotime($datetime));
+    return (new DateTimeImmutable('@' . $timestamp))
+        ->setTimezone(new DateTimeZone(date_default_timezone_get()))
+        ->format($format);
+}
+
+/**
+ * <time> tag for a stored (UTC) DATETIME: shows site time first, then
+ * assets/js/app.js re-renders it in the viewer's time zone.
+ * $style: datetime (Nov 28, 2026, 8:05 PM), date, time, short (Nov 28, 8:05 PM)
+ * or weekday (Sat 8:05 PM).
+ */
+function time_tag(?string $value, string $style = 'datetime'): string
+{
+    $iso = iso_utc($value);
+    if ($iso === null) {
+        return '';
+    }
+    $formats = ['datetime' => 'M j, Y g:ia', 'date' => 'M j, Y', 'time' => 'g:ia', 'short' => 'M j, g:ia', 'weekday' => 'D g:ia'];
+    $format = $formats[$style] ?? $formats['datetime'];
+    return '<time datetime="' . e($iso) . '" data-local="' . e($style) . '">' . e(local_datetime($value, $format)) . '</time>';
+}
+
+/**
+ * Recursively turns stored DATETIME strings in an API payload ("*_at" keys)
+ * into ISO 8601 UTC so clients know they are UTC.
+ */
+function normalize_timestamp_fields($data)
+{
+    if (!is_array($data)) {
+        return $data;
+    }
+    foreach ($data as $key => $value) {
+        if (is_array($value)) {
+            $data[$key] = normalize_timestamp_fields($value);
+        } elseif (is_string($key) && is_string($value) && substr($key, -3) === '_at'
+            && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $value)) {
+            $data[$key] = iso_utc($value) ?? $value;
+        }
+    }
+    return $data;
+}
+
+function time_ago(?string $datetime): string
+{
+    $timestamp = db_timestamp($datetime);
+    if ($timestamp === null) {
+        return '';
+    }
+    $seconds = max(1, time() - $timestamp);
     $units = [
         31536000 => 'y',
         2592000 => 'mo',
@@ -333,8 +418,8 @@ function profile_is_online(array $profile): bool
         return false;
     }
 
-    $timestamp = strtotime((string) $seenAt);
-    return $timestamp !== false && $timestamp >= time() - 300;
+    $timestamp = db_timestamp((string) $seenAt);
+    return $timestamp !== null && $timestamp >= time() - 300;
 }
 
 /**

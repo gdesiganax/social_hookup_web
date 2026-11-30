@@ -11,6 +11,11 @@ require __DIR__ . '/_bootstrap.php';
  * GET  ?action=mine                           payments you made or received
  * GET  ?action=show&id=1
  * POST ?action=initiate   {recipient_id, amount, conversation_id?}  -> Paystack checkout URL
+ *      with funding_source=wallet (+ idempotency_key): fare taken from the
+ *      available wallet balance and held at once; 201 new, 200 duplicate
+ * POST ?action=accept     {id}                recipient only; closes reversal
+ * POST ?action=reverse    {id}                payer only; 24 h after payment,
+ *                                             if not accepted; fare back to wallet
  * POST ?action=verify     {id}                re-check payment with Paystack
  * POST ?action=confirm_arrival {id, code}     recipient only; releases funds
  * POST ?action=dispute    {id, reason}        payer or recipient
@@ -75,6 +80,21 @@ if ($method !== 'POST') {
     api_error('Method not allowed.', 405);
 }
 
+if ($action === 'initiate' && ($input['funding_source'] ?? '') === 'wallet') {
+    $row = transport_api_run(function () use ($user, $input) {
+        return pay_transport_from_wallet(
+            $user,
+            (int) ($input['recipient_id'] ?? 0),
+            (float) ($input['amount'] ?? 0),
+            (int) ($input['conversation_id'] ?? 0),
+            isset($input['idempotency_key']) ? (string) $input['idempotency_key'] : null
+        );
+    });
+    $duplicate = !empty($row['duplicate']);
+    unset($row['duplicate']);
+    api_json(['ok' => true, 'data' => $row, 'duplicate' => $duplicate], $duplicate ? 200 : 201);
+}
+
 if ($action === 'initiate') {
     $row = transport_api_run(function () use ($user, $input) {
         return initiate_transport_payment(
@@ -113,6 +133,22 @@ if ($action === 'dispute') {
     $id = transport_api_id($input);
     $row = transport_api_run(function () use ($user, $id, $input) {
         return dispute_transport_payment($user, $id, (string) ($input['reason'] ?? ''));
+    });
+    api_json(['ok' => true, 'data' => $row]);
+}
+
+if ($action === 'accept') {
+    $id = transport_api_id($input);
+    $row = transport_api_run(function () use ($user, $id) {
+        return accept_transport_payment($user, $id);
+    });
+    api_json(['ok' => true, 'data' => $row]);
+}
+
+if ($action === 'reverse') {
+    $id = transport_api_id($input);
+    $row = transport_api_run(function () use ($user, $id) {
+        return reverse_transport_payment($user, $id);
     });
     api_json(['ok' => true, 'data' => $row]);
 }

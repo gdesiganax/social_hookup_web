@@ -77,21 +77,32 @@ require APP_ROOT . '/app/layout-header.php';
           </div>
 
           <div class="chat-messages" data-chat-messages>
+            <?php $lastMessageDay = null; ?>
             <?php foreach ($messages as $message): ?>
+              <?php
+                $messageDay = local_datetime($message['created_at'], 'Y-m-d');
+                if ($messageDay !== '' && $messageDay !== $lastMessageDay):
+                    $lastMessageDay = $messageDay;
+                    $dayLabel = $messageDay === local_datetime(db_now(), 'Y-m-d') ? 'Today'
+                        : ($messageDay === local_datetime(gmdate('Y-m-d H:i:s', time() - 86400), 'Y-m-d') ? 'Yesterday'
+                        : local_datetime($message['created_at'], 'M j, Y'));
+              ?>
+                <div class="text-center my-2" data-chat-day><span class="badge rounded-pill text-bg-light border fw-normal"><?= e($dayLabel) ?></span></div>
+              <?php endif; ?>
               <?php
                 $sent = (int) $message['sender_id'] === (int) $user['id'];
                 $isGiftMessage = preg_match('/^\[gift:(\d+)\]\s*(.*)$/', (string) $message['body'], $giftMatch);
                 $giftIconClass = $isGiftMessage ? ($giftIconMap[(int) $giftMatch[1]] ?? 'bi-gift-fill') : '';
                 $messageBody = $isGiftMessage ? $giftMatch[2] : $message['body'];
               ?>
-              <div class="chat-bubble <?= $sent ? 'sent' : 'received' ?> <?= $isGiftMessage ? 'gift-message-bubble' : '' ?>">
+              <div class="chat-bubble <?= $sent ? 'sent' : 'received' ?> <?= $isGiftMessage ? 'gift-message-bubble' : '' ?>" data-sent-at="<?= e((string) iso_utc($message['created_at'])) ?>">
                 <?php if (!$sent): ?><div class="small fw-semibold mb-1"><?= e($message['display_name']) ?></div><?php endif; ?>
                 <?php if ($isGiftMessage): ?>
                   <div class="gift-message-line"><span><i class="bi <?= e($giftIconClass) ?>"></i></span><?= e($messageBody) ?></div>
                 <?php else: ?>
                   <div><?= nl2br(e($messageBody)) ?></div>
                 <?php endif; ?>
-                <div class="small opacity-75 mt-1"><?= e(date('M j, g:ia', strtotime($message['created_at']))) ?></div>
+                <div class="small opacity-75 mt-1"><?= time_tag($message['created_at'], 'time') ?></div>
               </div>
             <?php endforeach; ?>
             <?php if (!$selectedId): ?>

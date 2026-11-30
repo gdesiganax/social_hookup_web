@@ -15,7 +15,8 @@ require APP_ROOT . '/app/layout-header.php';
 <div class="row justify-content-center">
   <div class="col-lg-8">
     <h1 class="h3 fw-bold mb-1"><i class="bi bi-car-front me-2"></i>Transport payments</h1>
-    <p class="text-muted">Money is held safely until the recipient confirms arrival with the payer's arrival code.</p>
+    <p class="text-muted">Money is held safely until the recipient confirms arrival with the payer's arrival code.
+      If the recipient hasn't accepted a payment <?= (int) TRANSPORT_REVERSAL_HOURS ?> hours after it was made, the payer can reverse it back to their wallet.</p>
 
     <?php foreach ($payments as $payment): ?>
       <?php
@@ -23,8 +24,10 @@ require APP_ROOT . '/app/layout-header.php';
         $name = $payment['counterparty_name'] ?: 'Member';
         $badge = [
             'awaiting_arrival' => 'bg-primary', 'disputed' => 'bg-danger', 'released' => 'bg-success',
-            'initiated' => 'bg-warning text-dark', 'refunded' => 'bg-secondary',
+            'initiated' => 'bg-warning text-dark', 'refunded' => 'bg-secondary', 'reversed' => 'bg-secondary',
         ][$payment['status']] ?? 'bg-light text-dark';
+        $reversal = $payment['reversal_status'] ?? null;
+        $countdown = $payment['seconds_until_reversible'] ?? null;
       ?>
       <div class="card p-4 mb-3 transport-card" id="payment-<?= (int) $payment['id'] ?>">
         <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
@@ -39,9 +42,41 @@ require APP_ROOT . '/app/layout-header.php';
           <div class="d-flex justify-content-between"><span>Platform commission (<?= e(rtrim(rtrim(money_string($payment['commission_percent']), '0'), '.')) ?>%)</span><span>- <?= e(money_naira($payment['commission_amount'])) ?></span></div>
           <div class="d-flex justify-content-between fw-bold"><span><?= $isPayer ? 'Recipient receives' : 'You receive' ?></span><span><?= e(money_naira($payment['recipient_amount'])) ?></span></div>
           <?php if ($isPayer): ?>
-            <div class="d-flex justify-content-between text-muted"><span>You were charged (incl. processing)</span><span><?= e(money_naira($payment['payable_amount'])) ?></span></div>
+            <?php if (($payment['funding_source'] ?? '') === 'wallet'): ?>
+              <div class="d-flex justify-content-between text-muted"><span>Paid from your wallet</span><span><?= e(money_naira($payment['payable_amount'])) ?></span></div>
+            <?php else: ?>
+              <div class="d-flex justify-content-between text-muted"><span>You were charged (incl. processing)</span><span><?= e(money_naira($payment['payable_amount'])) ?></span></div>
+            <?php endif; ?>
+          <?php endif; ?>
+          <?php if ($payment['paid_at']): ?>
+            <div class="d-flex justify-content-between text-muted"><span>Paid</span><span><?= time_tag($payment['paid_at']) ?></span></div>
+          <?php endif; ?>
+          <?php if (!empty($payment['accepted_at'])): ?>
+            <div class="d-flex justify-content-between text-muted"><span>Accepted</span><span><?= time_tag($payment['accepted_at']) ?></span></div>
+          <?php endif; ?>
+          <?php if (!empty($payment['reversed_at'])): ?>
+            <div class="d-flex justify-content-between text-muted"><span>Reversed to payer's wallet</span><span><?= time_tag($payment['reversed_at']) ?></span></div>
           <?php endif; ?>
         </div>
+
+        <?php if ($payment['status'] === 'awaiting_arrival' && $reversal !== null): ?>
+          <div class="alert <?= $reversal === 'available' ? 'alert-warning' : 'alert-light' ?> border small mt-3 mb-0" data-reversal-status="<?= e($reversal) ?>">
+            <?php if ($reversal === 'accepted'): ?>
+              <i class="bi bi-check2-circle me-1"></i><?= $isPayer
+                  ? e($name) . ' accepted this payment, so it can no longer be reversed. Use Report a problem if something goes wrong.'
+                  : "You accepted this payment. Enter the payer's arrival code when you arrive to receive the money." ?>
+            <?php elseif ($reversal === 'locked'): ?>
+              <i class="bi bi-hourglass-split me-1"></i><?= $isPayer
+                  ? 'If ' . e($name) . " hasn't accepted by " . time_tag($payment['reversible_at']) . ', you can reverse it back to your wallet.'
+                  : "Accept to claim this payment. If you don't accept by " . time_tag($payment['reversible_at']) . ', ' . e($name) . ' can reverse it.' ?>
+              <span class="fw-semibold" data-countdown-seconds="<?= (int) $countdown ?>"></span>
+            <?php else: ?>
+              <i class="bi bi-arrow-counterclockwise me-1"></i><?= $isPayer
+                  ? e($name) . " hasn't accepted within " . (int) TRANSPORT_REVERSAL_HOURS . ' hours. You can reverse it and get ' . e(money_naira($payment['amount'])) . ' back in your wallet.'
+                  : "You haven't accepted this payment and " . e($name) . ' can now reverse it. Accept to claim it.' ?>
+            <?php endif; ?>
+          </div>
+        <?php endif; ?>
 
         <?php if (!empty($payment['arrival_code'])): ?>
           <div class="alert alert-light border mt-3 mb-0 text-center">
@@ -65,6 +100,19 @@ require APP_ROOT . '/app/layout-header.php';
             <?php endif; ?>
           <?php endif; ?>
           <?php if ($payment['status'] === 'awaiting_arrival'): ?>
+            <?php if (!empty($payment['can_accept'])): ?>
+              <form method="post" action="<?= e(url('actions/transport_action.php')) ?>" class="m-0">
+                <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int) $payment['id'] ?>">
+                <button class="btn btn-sm btn-success rounded-pill" name="action" value="accept">Accept payment</button>
+              </form>
+            <?php endif; ?>
+            <?php if (!empty($payment['can_reverse'])): ?>
+              <form method="post" action="<?= e(url('actions/transport_action.php')) ?>" class="m-0"
+                    onsubmit="return confirm('Reverse this payment? <?= e(money_naira($payment['amount'])) ?> goes back to your wallet.');">
+                <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int) $payment['id'] ?>">
+                <button class="btn btn-sm btn-warning rounded-pill" name="action" value="reverse">Reverse to my wallet</button>
+              </form>
+            <?php endif; ?>
             <?php if (!$isPayer): ?>
               <form method="post" action="<?= e(url('actions/transport_action.php')) ?>" class="d-flex gap-2 m-0">
                 <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int) $payment['id'] ?>">

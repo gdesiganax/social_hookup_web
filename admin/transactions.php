@@ -3,7 +3,7 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 
 $user = require_admin();
 $search = trim((string) ($_GET['search'] ?? ''));
-$type = in_array(($_GET['type'] ?? ''), ['seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request', 'transport_received'], true) ? (string) $_GET['type'] : '';
+$type = in_array(($_GET['type'] ?? ''), ['seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request', 'transport_received', 'transport_payment', 'transport_reversal'], true) ? (string) $_GET['type'] : '';
 $balanceType = in_array(($_GET['balance_type'] ?? ''), ['cash', 'gift', 'pending_withdrawal'], true) ? (string) $_GET['balance_type'] : '';
 $topupStatus = in_array(($_GET['topup_status'] ?? ''), ['pending', 'success', 'failed'], true) ? (string) $_GET['topup_status'] : '';
 
@@ -33,7 +33,7 @@ require APP_ROOT . '/app/layout-header.php';
       <label class="form-label fw-semibold" for="type">Transaction type</label>
       <select class="form-select" name="type" id="type">
         <option value="">All ledger types</option>
-        <?php foreach (['seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request', 'transport_received'] as $option): ?>
+        <?php foreach (['seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request', 'transport_received', 'transport_payment', 'transport_reversal'] as $option): ?>
           <option value="<?= e($option) ?>" <?= $type === $option ? 'selected' : '' ?>><?= e(ucwords(str_replace('_', ' ', $option))) ?></option>
         <?php endforeach; ?>
       </select>
@@ -96,7 +96,7 @@ require APP_ROOT . '/app/layout-header.php';
             <td class="text-end fw-semibold <?= (float) $transaction['amount'] < 0 ? 'text-danger' : 'text-success' ?>">
               <?= (float) $transaction['amount'] >= 0 ? '+' : '' ?><?= e(money_naira((float) $transaction['amount'])) ?>
             </td>
-            <td><?= e(date('M j, Y g:ia', strtotime($transaction['created_at']))) ?></td>
+            <td><?= time_tag($transaction['created_at']) ?></td>
           </tr>
         <?php endforeach; ?>
         <?php if (!$transactions): ?>
@@ -144,7 +144,7 @@ require APP_ROOT . '/app/layout-header.php';
             <td class="text-end"><?= e(money_naira((float) $topup['fee_amount'])) ?></td>
             <td class="text-end fw-semibold"><?= e(money_naira((float) $topup['payable_amount'])) ?></td>
             <td><?= e($topup['paystack_status'] ?: '-') ?></td>
-            <td><?= e(date('M j, Y g:ia', strtotime($topup['created_at']))) ?></td>
+            <td><?= time_tag($topup['created_at']) ?></td>
           </tr>
         <?php endforeach; ?>
         <?php if (!$topups): ?>

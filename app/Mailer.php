@@ -264,7 +264,7 @@ function notify_admins_wallet_topup(string $reference): void
         'Processing fee' => naira((float) $topup['fee_amount']),
         'Amount charged' => naira((float) $topup['payable_amount']),
         'Reference' => (string) $topup['reference'],
-        'Paid at' => (string) ($topup['paid_at'] ?? ''),
+        'Paid at' => local_datetime((string) ($topup['paid_at'] ?? ''), 'M j, Y g:ia T'),
     ]);
 }
 
@@ -289,7 +289,7 @@ function notify_admins_withdrawal_request(int $withdrawalId): void
         'Remaining cash balance' => naira((float) $request['cash_balance']),
         'Total pending withdrawal' => naira((float) $request['pending_withdrawal']),
         'Reference' => 'WR-' . (int) $request['id'],
-        'Requested at' => (string) $request['requested_at'],
+        'Requested at' => local_datetime((string) $request['requested_at'], 'M j, Y g:ia T'),
         'Review' => url('admin/payment-requests.php'),
     ]);
 }

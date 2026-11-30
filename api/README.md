@@ -99,6 +99,21 @@ Transport payments (escrow, Paystack):
 - `POST /api/transport_payments.php?action=confirm_arrival` - recipient only; `id`, `code` (from the payer)
 - `POST /api/transport_payments.php?action=dispute` - `id`, `reason`
 - `POST /api/transport_payments.php?action=cancel` - payer only, unpaid payments
+- `POST /api/transport_payments.php?action=initiate` with `funding_source: "wallet"` (and an
+  `idempotency_key`) - pays from the available wallet balance: the fare is deducted and held at once
+  (status `awaiting_arrival`, no card fee). `201` new, `200` with `duplicate: true` for a repeated key.
+- `POST /api/transport_payments.php?action=accept` - recipient only; `id`. Claims the payment; the
+  payer can no longer reverse it.
+- `POST /api/transport_payments.php?action=reverse` - payer only; `id`. Allowed only 24 hours after
+  `paid_at` (server clock) while the payment is awaiting arrival and not accepted. The fare returns to
+  the payer's available balance (also for card payments; the card fee is not refunded).
+- Each payment row includes `funding_source`, `accepted_at`, `reversed_at`, `reversible_at`,
+  `reversal_status` (`locked`, `available`, `accepted`, `closed`), `seconds_until_reversible`
+  (from the server clock: count it down, don't compare with the device clock), `can_reverse` and
+  `can_accept`.
+
+Times: every `*_at` value in API responses is ISO 8601 UTC, e.g. `2026-11-28T19:22:08Z`. Convert to
+the user's time zone for display.
 
 Notifications:
 
@@ -110,7 +125,7 @@ Notifications:
 
 Wallet (same records as the website Wallet page):
 
-- `GET /api/wallet_accounts.php?action=overview` - available balance, unreleased transport funds, pending withdrawal, gift balance, total funded/withdrawn, ledger (with references), withdrawals, top-ups
+- `GET /api/wallet_accounts.php?action=overview` - available balance, unreleased transport funds, transport fares held from your wallet (`held_transport`), pending withdrawal, gift balance, total funded/withdrawn, ledger (with references), withdrawals, top-ups
 - `POST /api/wallet_topups.php?action=fund` - `amount`; returns the Paystack checkout. Credited only after server-side verification with Paystack
 - `POST /api/wallet_topups.php?action=verify` - `reference` (your own top-up); re-checks with Paystack, credits at most once
 - `POST /api/withdrawal_requests.php?action=request` - `amount`, `payout_method`, `payout_details`, `idempotency_key` (recommended: one random key per request, reused for retries; a repeat returns the original request with `duplicate: true`)
@@ -130,3 +145,21 @@ App settings:
 `wallet_accounts`, `wallet_topups` and `withdrawal_requests` are read-only through the generic table
 endpoints for members; balances change only through the actions above.
 
+
+Profile media and Recent Videos:
+
+- `POST /api/profile_media.php?action=upload` - multipart `media_file` (JPG/PNG/WEBP/GIF up to 8MB,
+  MP4/WEBM/MOV up to 50MB), optional `caption` (180 chars) and `visibility` (`public`/`private`).
+  Same checks and storage as the website's profile media form.
+- `GET /api/profile_media.php?action=recent_videos&limit=20&before_id=` - public videos shared in the
+  last 24 hours, newest first, with the owner's name, username and photo, `expires_at` and
+  `seconds_left`. Videos leave this list after 24 hours; nothing is deleted. Owners whose personal page
+  is "Only me" are not listed; "Matched users only" owners are listed only for their matches.
+
+Paging:
+
+- `GET /api/profiles.php?action=discovery&limit=12&offset=0&seed=123` - keep the same `seed` while
+  increasing `offset` to page through one shuffled list without duplicates (without `seed` the order is
+  random each time, as before).
+- `GET /api/matches.php?action=mine&limit=20&offset=0&city=` - optional paging (limit up to 50);
+  without `limit` every match is returned, as before.

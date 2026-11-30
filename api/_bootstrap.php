@@ -19,7 +19,8 @@ function api_json($data, int $status = 200): never
     http_response_code($status);
     // Stored upload URLs may contain the host that handled the upload;
     // rewrite them for the host serving this request.
-    echo json_encode(normalize_media_fields($data), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    // Stored times are UTC; send them as ISO 8601 with "Z".
+    echo json_encode(normalize_timestamp_fields(normalize_media_fields($data)), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -153,7 +154,7 @@ function api_auth_user(bool $required = true): ?array
 
     mark_user_seen((int) $loaded['id']);
     if (db_column_exists('users', 'last_seen_at')) {
-        $loaded['last_seen_at'] = date('Y-m-d H:i:s');
+        $loaded['last_seen_at'] = db_now();
     }
     $user = $loaded;
     return $user;

@@ -2,7 +2,7 @@
 require dirname(__DIR__) . '/app/bootstrap.php';
 
 $user = require_admin();
-$statuses = ['initiated', 'awaiting_arrival', 'disputed', 'released', 'refunded', 'failed', 'cancelled'];
+$statuses = ['initiated', 'awaiting_arrival', 'disputed', 'released', 'refunded', 'reversed', 'failed', 'cancelled'];
 $search = trim((string) ($_GET['search'] ?? ''));
 $status = in_array(($_GET['status'] ?? ''), $statuses, true) ? (string) $_GET['status'] : '';
 $ready = transport_ready();
@@ -76,7 +76,7 @@ require APP_ROOT . '/app/layout-header.php';
           <?php
             $badge = [
                 'awaiting_arrival' => 'bg-primary', 'disputed' => 'bg-danger', 'released' => 'bg-success',
-                'refunded' => 'bg-secondary', 'initiated' => 'bg-warning text-dark',
+                'refunded' => 'bg-secondary', 'reversed' => 'bg-secondary', 'initiated' => 'bg-warning text-dark',
             ][$payment['status']] ?? 'bg-light text-dark';
             $canResolve = in_array($payment['status'], ['awaiting_arrival', 'disputed'], true);
           ?>
@@ -92,7 +92,7 @@ require APP_ROOT . '/app/layout-header.php';
               <span class="badge <?= e($badge) ?> status-badge"><?= e(transport_status_label((string) $payment['status'])) ?></span>
               <?php if ($payment['dispute_reason']): ?><div class="small text-danger mt-1"><?= e($payment['dispute_reason']) ?></div><?php endif; ?>
               <?php if ($payment['resolution_note']): ?><div class="small text-muted mt-1"><?= e($payment['resolution_note']) ?></div><?php endif; ?>
-              <div class="small text-muted mt-1"><?= e(date('M j, Y g:ia', strtotime($payment['paid_at'] ?: $payment['created_at']))) ?></div>
+              <div class="small text-muted mt-1"><?= time_tag($payment['paid_at'] ?: $payment['created_at']) ?></div>
             </td>
             <td class="small"><code><?= e($payment['reference']) ?></code></td>
             <td class="text-end">

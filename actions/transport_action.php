@@ -17,6 +17,12 @@ try {
     } elseif ($action === 'dispute') {
         dispute_transport_payment($user, $id, text_input('reason', 255));
         flash('success', 'Sent to support. The money stays on hold until it is resolved.');
+    } elseif ($action === 'accept') {
+        accept_transport_payment($user, $id);
+        flash('success', 'Accepted. Ask for the arrival code when you arrive to receive the money.');
+    } elseif ($action === 'reverse') {
+        $payment = reverse_transport_payment($user, $id);
+        flash('success', money_naira((float) $payment['amount']) . ' is back in your wallet.');
     } elseif ($action === 'cancel') {
         cancel_transport_payment($user, $id);
         flash('success', 'Payment cancelled.');

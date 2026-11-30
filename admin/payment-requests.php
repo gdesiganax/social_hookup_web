@@ -87,10 +87,10 @@ require APP_ROOT . '/app/layout-header.php';
             <td>
               <span class="badge <?= e($statusClass) ?> status-badge"><?= e($request['status']) ?></span>
               <?php if ($request['reviewed_at']): ?>
-                <div class="small text-muted mt-1"><?= e(date('M j, Y g:ia', strtotime($request['reviewed_at']))) ?></div>
+                <div class="small text-muted mt-1"><?= time_tag($request['reviewed_at']) ?></div>
               <?php endif; ?>
             </td>
-            <td><?= e(date('M j, Y g:ia', strtotime($request['requested_at']))) ?></td>
+            <td><?= time_tag($request['requested_at']) ?></td>
             <td class="small">
               Cash: <?= e(money_naira((float) $request['cash_balance'])) ?><br>
               Pending: <?= e(money_naira((float) $request['pending_withdrawal'])) ?>

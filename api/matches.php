@@ -8,7 +8,14 @@ $action = (string) ($_GET['action'] ?? api_input()['action'] ?? '');
 
 if ($action === 'mine' && api_method() === 'GET') {
     $user = api_auth_user(true);
-    api_json(['ok' => true, 'data' => get_matched_profiles((int) $user['id'], trim((string) ($_GET['search'] ?? '')))]);
+    // Optional paging: limit (max 50) + offset; city puts same-city matches first.
+    api_json(['ok' => true, 'data' => get_matched_profiles(
+        (int) $user['id'],
+        trim((string) ($_GET['search'] ?? '')),
+        max(0, api_int('limit', 0)),
+        max(0, api_int('offset', 0)),
+        trim((string) ($_GET['city'] ?? ''))
+    )]);
 }
 
 if ($action === 'match' && api_method() === 'POST') {

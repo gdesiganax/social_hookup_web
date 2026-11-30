@@ -52,7 +52,7 @@ require APP_ROOT . '/app/layout-header.php';
             <td><?= e($member['email']) ?></td>
             <td><span class="badge bg-light text-dark status-badge"><?= e($member['status']) ?></span></td>
             <td><?= e($member['role']) ?></td>
-            <td><?= e(date('M j, Y', strtotime($member['created_at']))) ?></td>
+            <td><?= time_tag($member['created_at'], 'date') ?></td>
             <td><?= (int) $member['match_count'] ?></td>
             <td>
               <?php if ($member['verification_id']): ?>

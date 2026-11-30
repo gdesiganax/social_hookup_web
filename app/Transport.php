@@ -10,14 +10,37 @@ declare(strict_types=1);
  *
  * Lifecycle (transport_payments.status):
  *   initiated -> awaiting_arrival (Paystack verified; "paid")
+ *   (wallet)  -> awaiting_arrival straight away: the fare leaves the payer's
+ *                available balance and is held
  *             -> released (arrival confirmed, recipient wallet credited)
  *   awaiting_arrival -> disputed (either party, or too many wrong codes)
+ *   awaiting_arrival -> reversed (payer, only TRANSPORT_REVERSAL_HOURS after
+ *                paid_at and only while the recipient has not accepted; the
+ *                fare returns to the payer's available balance)
  *   disputed / awaiting_arrival -> released | refunded (admin)
  *   initiated -> cancelled (payer) | failed (Paystack failed)
+ *
+ * The recipient "accepts" (claims) a payment with accepted_at; after that
+ * reversal is closed and only arrival confirmation or a dispute apply.
+ * All time checks use the server clock (stored times are UTC).
  */
 
 const TRANSPORT_MAX_CODE_ATTEMPTS = 5;
 const TRANSPORT_CHECKOUT_REUSE_MINUTES = 30;
+const TRANSPORT_REVERSAL_HOURS = 24;
+
+/** True once migration_2026_12_01_transport_reversal.sql has run. */
+function transport_reversal_ready(): bool
+{
+    return transport_ready() && db_column_exists('transport_payments', 'accepted_at');
+}
+
+/** Unix time when the payer may reverse, or null when not paid. */
+function transport_reversible_at(array $payment): ?int
+{
+    $paidAt = db_timestamp($payment['paid_at'] ?? null);
+    return $paidAt === null ? null : $paidAt + TRANSPORT_REVERSAL_HOURS * 3600;
+}
 
 function transport_ready(): bool
 {
@@ -122,9 +145,8 @@ function transport_find(int $id, bool $lock = false): ?array
  * Creates (or reuses) a pending transport payment and returns the Paystack
  * checkout URL.
  */
-function initiate_transport_payment(array $payer, int $recipientId, float $amount, int $conversationId = 0): array
+function transport_check_recipient(int $payerId, int $recipientId, int $conversationId): void
 {
-    $payerId = (int) $payer['id'];
     if ($recipientId <= 0 || $recipientId === $payerId) {
         throw new InvalidArgumentException('Choose another member to pay transport for.');
     }
@@ -135,6 +157,111 @@ function initiate_transport_payment(array $payer, int $recipientId, float $amoun
     if (!transport_users_share_conversation($payerId, $recipientId, $conversationId)) {
         throw new InvalidArgumentException('You can only pay transport for someone you are chatting with.');
     }
+}
+
+/** Caller holds the payer's users row lock. */
+function transport_check_no_open_payment(int $payerId, int $recipientId): void
+{
+    $pending = db()->prepare(
+        'SELECT COUNT(*) FROM transport_payments
+         WHERE payer_id = :payer AND recipient_id = :recipient AND status IN ("paid", "awaiting_arrival")'
+    );
+    $pending->execute(['payer' => $payerId, 'recipient' => $recipientId]);
+    if ((int) $pending->fetchColumn() > 0) {
+        throw new InvalidArgumentException(
+            'You already have a transport payment for this member awaiting arrival. It must be confirmed or disputed first.'
+        );
+    }
+}
+
+/**
+ * Pays transport from the payer's available wallet balance. The fare is
+ * deducted and held at once (status awaiting_arrival); no card fee applies.
+ * A repeated request with the same idempotency key returns the first payment.
+ * Returns the public row plus 'duplicate' => bool.
+ */
+function pay_transport_from_wallet(array $payer, int $recipientId, float $amount, int $conversationId = 0, ?string $idempotencyKey = null): array
+{
+    if (!transport_reversal_ready()) {
+        throw new RuntimeException('Wallet transport payments are not available yet.');
+    }
+    $payerId = (int) $payer['id'];
+    $key = $idempotencyKey === null ? '' : substr((string) preg_replace('/[^A-Za-z0-9_-]/', '', $idempotencyKey), 0, 64);
+    $key = $key === '' ? null : $key;
+    transport_check_recipient($payerId, $recipientId, $conversationId);
+    $quote = transport_quote($amount);
+    $fare = (float) $quote['amount'];
+
+    db()->beginTransaction();
+    try {
+        db()->prepare('SELECT id FROM users WHERE id = :id FOR UPDATE')->execute(['id' => $payerId]);
+
+        if ($key !== null) {
+            $existing = db()->prepare('SELECT * FROM transport_payments WHERE payer_id = :payer AND idempotency_key = :k LIMIT 1');
+            $existing->execute(['payer' => $payerId, 'k' => $key]);
+            $row = $existing->fetch();
+            if ($row) {
+                db()->commit();
+                return transport_public_row($row, $payerId) + ['duplicate' => true];
+            }
+        }
+        transport_check_no_open_payment($payerId, $recipientId);
+
+        $wallet = wallet_lock($payerId);
+        if ((float) $wallet['cash_balance'] < $fare) {
+            throw new InvalidArgumentException(
+                'Your available wallet balance (' . naira((float) $wallet['cash_balance']) . ') is not enough for this '
+                . naira($fare) . ' fare. Fund your wallet or pay by card.'
+            );
+        }
+        $debit = db()->prepare('UPDATE wallet_accounts SET cash_balance = cash_balance - :amount WHERE id = :id AND cash_balance >= :amount2');
+        $debit->execute(['amount' => money_string($fare), 'amount2' => money_string($fare), 'id' => (int) $wallet['id']]);
+        if ($debit->rowCount() !== 1) {
+            throw new InvalidArgumentException('Your available wallet balance is not enough for this fare.');
+        }
+
+        $reference = 'transport_' . $payerId . '_' . bin2hex(random_bytes(10));
+        db()->prepare(
+            'INSERT INTO transport_payments
+                (payer_id, recipient_id, conversation_id, amount, commission_percent, commission_amount,
+                 recipient_amount, processing_fee, payable_amount, reference, funding_source, idempotency_key,
+                 status, paid_at, arrival_code, arrival_code_attempts)
+             VALUES (:payer, :recipient, :conversation, :amount, :percent, :commission,
+                     :recipient_amount, 0, :payable, :reference, "wallet", :k,
+                     "awaiting_arrival", NOW(), :code, 0)'
+        )->execute([
+            'payer' => $payerId,
+            'recipient' => $recipientId,
+            'conversation' => $conversationId > 0 ? $conversationId : null,
+            'amount' => money_string($fare),
+            'percent' => money_string($quote['commission_percent']),
+            'commission' => money_string($quote['commission_amount']),
+            'recipient_amount' => money_string($quote['recipient_amount']),
+            'payable' => money_string($fare),
+            'reference' => $reference,
+            'k' => $key,
+            'code' => str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT),
+        ]);
+        $paymentId = (int) db()->lastInsertId();
+        wallet_ledger((int) $wallet['id'], 'transport_payment', -$fare, 'cash',
+            'Transport payment held for ' . notification_actor_name($recipientId) . ' (' . $reference . ')', $reference, $recipientId);
+        db()->commit();
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
+
+    notify_admins_transport_payment($reference);
+    notify_transport_event($paymentId, 'paid');
+    return transport_public_row(transport_find($paymentId) ?: [], $payerId) + ['duplicate' => false];
+}
+
+function initiate_transport_payment(array $payer, int $recipientId, float $amount, int $conversationId = 0): array
+{
+    $payerId = (int) $payer['id'];
+    transport_check_recipient($payerId, $recipientId, $conversationId);
     if (paystack_secret_key() === '') {
         throw new RuntimeException('Payments are not configured yet.');
     }
@@ -146,17 +273,7 @@ function initiate_transport_payment(array $payer, int $recipientId, float $amoun
         // Serialises concurrent requests from the same payer so the duplicate
         // checks below cannot race.
         db()->prepare('SELECT id FROM users WHERE id = :id FOR UPDATE')->execute(['id' => $payerId]);
-
-        $pending = db()->prepare(
-            'SELECT COUNT(*) FROM transport_payments
-             WHERE payer_id = :payer AND recipient_id = :recipient AND status IN ("paid", "awaiting_arrival")'
-        );
-        $pending->execute(['payer' => $payerId, 'recipient' => $recipientId]);
-        if ((int) $pending->fetchColumn() > 0) {
-            throw new InvalidArgumentException(
-                'You already have a transport payment for this member awaiting arrival. It must be confirmed or disputed first.'
-            );
-        }
+        transport_check_no_open_payment($payerId, $recipientId);
 
         // Tapping "Pay" twice reuses the open checkout instead of creating a
         // second charge.
@@ -352,7 +469,8 @@ function transport_release_locked(array $payment, ?int $resolvedBy = null, strin
     wallet_ledger((int) $wallet['id'], 'transport_received', $credit, 'cash', 'Transport payment released (' . $payment['reference'] . ')', (string) $payment['reference'], (int) $payment['payer_id']);
     db()->prepare(
         'UPDATE transport_payments
-         SET status = "released", released_at = NOW(),
+         SET status = "released", released_at = NOW(),'
+             . (transport_reversal_ready() ? ' accepted_at = COALESCE(accepted_at, NOW()),' : '') . '
              arrival_confirmed_at = COALESCE(arrival_confirmed_at, IF(:by_admin = 0, NOW(), NULL)),
              resolved_by = :resolved_by, resolution_note = :note
          WHERE id = :id'
@@ -464,6 +582,106 @@ function cancel_transport_payment(array $user, int $paymentId): array
     return transport_public_row(transport_find($paymentId) ?: [], (int) $user['id']);
 }
 
+/**
+ * Recipient accepts (claims) the payment. From then on the payer cannot
+ * reverse it. Accepting twice is harmless.
+ */
+function accept_transport_payment(array $user, int $paymentId): array
+{
+    if (!transport_reversal_ready()) {
+        throw new RuntimeException('Accepting transport payments is not available yet.');
+    }
+    $newlyAccepted = false;
+    db()->beginTransaction();
+    try {
+        $payment = transport_find($paymentId, true);
+        if (!$payment || (int) $payment['recipient_id'] !== (int) $user['id']) {
+            throw new InvalidArgumentException('Transport payment not found.');
+        }
+        if ($payment['status'] !== 'awaiting_arrival') {
+            throw new InvalidArgumentException('Only a paid transport payment awaiting arrival can be accepted.');
+        }
+        if ($payment['accepted_at'] === null) {
+            db()->prepare('UPDATE transport_payments SET accepted_at = NOW() WHERE id = :id')->execute(['id' => $paymentId]);
+            $newlyAccepted = true;
+        }
+        db()->commit();
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
+    if ($newlyAccepted) {
+        notify_transport_event($paymentId, 'accepted');
+    }
+    return transport_public_row(transport_find($paymentId) ?: [], (int) $user['id']);
+}
+
+/**
+ * Payer takes the fare back into their available wallet balance. Allowed
+ * only TRANSPORT_REVERSAL_HOURS after the server recorded the payment, while
+ * it is still awaiting arrival and the recipient has not accepted it. The row
+ * lock makes a second (or concurrent) reversal, acceptance or release see the
+ * first one's result, so the money moves once.
+ */
+function reverse_transport_payment(array $user, int $paymentId): array
+{
+    if (!transport_reversal_ready()) {
+        throw new RuntimeException('Reversing transport payments is not available yet.');
+    }
+    db()->beginTransaction();
+    try {
+        // The 24-hour check uses the database clock (UTC), never the device.
+        $stmt = db()->prepare(
+            'SELECT tp.*, (tp.paid_at IS NOT NULL AND tp.paid_at <= NOW() - INTERVAL ' . TRANSPORT_REVERSAL_HOURS . ' HOUR) AS window_open
+             FROM transport_payments tp WHERE tp.id = :id LIMIT 1 FOR UPDATE'
+        );
+        $stmt->execute(['id' => $paymentId]);
+        $payment = $stmt->fetch();
+        if (!$payment || (int) $payment['payer_id'] !== (int) $user['id']) {
+            throw new InvalidArgumentException('Transport payment not found.');
+        }
+        if ($payment['status'] === 'reversed') {
+            throw new InvalidArgumentException('This payment has already been reversed to your wallet.');
+        }
+        if ($payment['status'] !== 'awaiting_arrival') {
+            throw new InvalidArgumentException('This payment can no longer be reversed (' . strtolower(transport_status_label((string) $payment['status'])) . ').');
+        }
+        if ($payment['accepted_at'] !== null) {
+            throw new InvalidArgumentException('The recipient has accepted this payment, so it can no longer be reversed. Use Report a problem if something went wrong.');
+        }
+        if ((int) $payment['window_open'] !== 1) {
+            $at = transport_reversible_at($payment);
+            throw new InvalidArgumentException('You can reverse this payment from ' . local_datetime(gmdate('Y-m-d H:i:s', (int) $at), 'M j, g:ia T')
+                . ', ' . TRANSPORT_REVERSAL_HOURS . ' hours after payment, if it has not been accepted by then.');
+        }
+
+        $fare = (float) $payment['amount'];
+        $wallet = wallet_lock((int) $payment['payer_id']);
+        db()->prepare('UPDATE wallet_accounts SET cash_balance = cash_balance + :amount WHERE id = :id')->execute([
+            'amount' => money_string($fare),
+            'id' => (int) $wallet['id'],
+        ]);
+        wallet_ledger((int) $wallet['id'], 'transport_reversal', $fare, 'cash',
+            'Transport payment reversed (' . $payment['reference'] . ')', (string) $payment['reference'], (int) $payment['recipient_id']);
+        db()->prepare(
+            'UPDATE transport_payments SET status = "reversed", reversed_at = NOW(), resolution_note = :note WHERE id = :id'
+        )->execute([
+            'note' => 'Reversed by payer to wallet (not accepted within ' . TRANSPORT_REVERSAL_HOURS . ' hours)',
+            'id' => $paymentId,
+        ]);
+        db()->commit();
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) {
+            db()->rollBack();
+        }
+        throw $e;
+    }
+    notify_transport_event($paymentId, 'reversed');
+    return transport_public_row(transport_find($paymentId) ?: [], (int) $user['id']);
+}
+
 /** Admin: release escrow to the recipient (e.g. after a dispute review). */
 function admin_release_transport_payment(array $admin, int $paymentId, string $note): void
 {
@@ -492,6 +710,27 @@ function admin_refund_transport_payment(array $admin, int $paymentId, string $no
         $payment = transport_find($paymentId, true);
         if (!$payment || !in_array($payment['status'], ['awaiting_arrival', 'disputed'], true)) {
             throw new RuntimeException('Only payments awaiting arrival or in dispute can be refunded.');
+        }
+        if (($payment['funding_source'] ?? 'paystack') === 'wallet') {
+            // Paid from the wallet: return the fare to the wallet.
+            $wallet = wallet_lock((int) $payment['payer_id']);
+            db()->prepare('UPDATE wallet_accounts SET cash_balance = cash_balance + :amount WHERE id = :id')->execute([
+                'amount' => money_string((float) $payment['amount']),
+                'id' => (int) $wallet['id'],
+            ]);
+            wallet_ledger((int) $wallet['id'], 'transport_reversal', (float) $payment['amount'], 'cash',
+                'Transport payment refunded by support (' . $payment['reference'] . ')', (string) $payment['reference'], (int) $payment['recipient_id']);
+            db()->prepare(
+                'UPDATE transport_payments SET status = "refunded", refunded_at = NOW(), resolved_by = :admin, resolution_note = :note,
+                        paystack_status = "refund_wallet" WHERE id = :id'
+            )->execute([
+                'admin' => (int) $admin['id'],
+                'note' => mb_substr($note !== '' ? $note : 'Refunded to wallet by admin', 0, 255),
+                'id' => $paymentId,
+            ]);
+            db()->commit();
+            notify_transport_event($paymentId, 'refunded');
+            return;
         }
         // The row stays locked during the call so a release cannot run at the
         // same time.
@@ -531,6 +770,7 @@ function transport_status_label(string $status): string
         'disputed' => 'In dispute',
         'failed' => 'Payment failed',
         'cancelled' => 'Cancelled',
+        'reversed' => 'Reversed to payer',
     ];
     return $labels[$status] ?? ucfirst($status);
 }
@@ -567,6 +807,33 @@ function transport_public_row(array $row, int $viewerId): array
         'counterparty_name' => $row[$isPayer ? 'recipient_name' : 'payer_name'] ?? null,
         'counterparty_avatar_url' => $row[$isPayer ? 'recipient_avatar_url' : 'payer_avatar_url'] ?? null,
     ];
+    $public['funding_source'] = (string) ($row['funding_source'] ?? 'paystack');
+    $public['accepted_at'] = $row['accepted_at'] ?? null;
+    $public['reversed_at'] = $row['reversed_at'] ?? null;
+    if (transport_reversal_ready()) {
+        // Reversal state from the server clock; clients only count down.
+        $awaiting = $row['status'] === 'awaiting_arrival';
+        $accepted = ($row['accepted_at'] ?? null) !== null;
+        $reversibleAt = transport_reversible_at($row);
+        $secondsLeft = $reversibleAt === null ? null : max(0, $reversibleAt - time());
+        if (!$awaiting) {
+            $reversal = 'closed';
+        } elseif ($accepted) {
+            $reversal = 'accepted';
+        } elseif ($secondsLeft !== null && $secondsLeft > 0) {
+            $reversal = 'locked';
+        } else {
+            $reversal = 'available';
+        }
+        $public['reversal_status'] = $reversal;
+        $public['reversible_at'] = $reversibleAt === null ? null : gmdate('Y-m-d H:i:s', $reversibleAt);
+        $public['seconds_until_reversible'] = $awaiting && !$accepted ? $secondsLeft : null;
+        $public['can_reverse'] = $isPayer && $reversal === 'available';
+        $public['can_accept'] = !$isPayer && $awaiting && !$accepted;
+        if ($awaiting && $accepted) {
+            $public['status_label'] = 'Accepted - awaiting arrival';
+        }
+    }
     if ($isPayer && $row['status'] === 'initiated') {
         $public['authorization_url'] = $row['authorization_url'];
     }
@@ -610,7 +877,7 @@ function transport_payment_for_user(int $paymentId, int $userId): ?array
 
 function admin_transport_payments(string $search = '', string $status = ''): array
 {
-    $statuses = ['initiated', 'paid', 'awaiting_arrival', 'released', 'refunded', 'disputed', 'failed', 'cancelled'];
+    $statuses = ['initiated', 'paid', 'awaiting_arrival', 'released', 'refunded', 'disputed', 'failed', 'cancelled', 'reversed'];
     $sql = 'SELECT tp.*, payer_user.email AS payer_email, payer.display_name AS payer_name,
                    recipient_user.email AS recipient_email, recipient.display_name AS recipient_name
             FROM transport_payments tp
@@ -632,7 +899,7 @@ function admin_transport_payments(string $search = '', string $status = ''): arr
         $sql .= ' AND tp.status = :status';
         $params['status'] = $status;
     }
-    $sql .= ' ORDER BY FIELD(tp.status, "disputed", "awaiting_arrival", "initiated", "released", "refunded", "failed", "cancelled", "paid"),
+    $sql .= ' ORDER BY FIELD(tp.status, "disputed", "awaiting_arrival", "initiated", "released", "refunded", "reversed", "failed", "cancelled", "paid"),
               tp.created_at DESC LIMIT 200';
     $stmt = db()->prepare($sql);
     $stmt->execute($params);
@@ -663,7 +930,10 @@ function notify_admins_transport_payment(string $reference): void
     if (!$payment || $payment['status'] !== 'awaiting_arrival') {
         return;
     }
-    notify_admins('Payment received: transport ' . naira((float) $payment['amount']), 'A transport payment was verified with Paystack and is held until the recipient confirms arrival.', [
+    $fromWallet = ($payment['funding_source'] ?? 'paystack') === 'wallet';
+    notify_admins('Payment received: transport ' . naira((float) $payment['amount']), $fromWallet
+        ? 'A transport payment was made from the payer\'s wallet and is held until the recipient confirms arrival.'
+        : 'A transport payment was verified with Paystack and is held until the recipient confirms arrival.', [
         'Type' => 'Transport payment',
         'Status' => 'Paid - awaiting arrival confirmation',
         'Payer' => admin_user_label((int) $payment['payer_id']),
@@ -672,9 +942,9 @@ function notify_admins_transport_payment(string $reference): void
         'Platform commission' => naira((float) $payment['commission_amount']) . ' (' . rtrim(rtrim(money_string((float) $payment['commission_percent']), '0'), '.') . '%)',
         'Recipient receives' => naira((float) $payment['recipient_amount']),
         'Processing fee' => naira((float) $payment['processing_fee']),
-        'Amount charged' => naira((float) $payment['payable_amount']),
+        'Amount charged' => naira((float) $payment['payable_amount']) . ($fromWallet ? ' (from wallet)' : ''),
         'Reference' => (string) $payment['reference'],
-        'Paid at' => (string) $payment['paid_at'],
+        'Paid at' => local_datetime((string) $payment['paid_at'], 'M j, Y g:ia T'),
         'Review' => url('admin/transport-payments.php'),
     ]);
 }

@@ -59,7 +59,7 @@ require APP_ROOT . '/app/layout-header.php';
             <span class="notification-text">
               <strong><?= e($item['title']) ?></strong>
               <span class="d-block"><?= e($item['body']) ?></span>
-              <small class="text-muted" title="<?= e(date('M j, Y g:ia', strtotime($item['created_at']))) ?>"><?= e(time_ago($item['created_at'])) ?> ago</small>
+              <small class="text-muted" title="<?= e(local_datetime($item['created_at'])) ?> (<?= e(date_default_timezone_get()) ?>)"><?= e(time_ago($item['created_at'])) ?> ago</small>
             </span>
           </a>
           <?php if (!$item['is_read']): ?>

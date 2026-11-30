@@ -114,7 +114,7 @@ $discoverUrl = 'index.php?meet=' . rawurlencode((string) ($user['looking_for'] ?
         <?php foreach ($dates as $date): ?>
           <a class="list-group-item d-flex align-items-center gap-3 px-0 border-0 text-decoration-none text-dark" href="<?= e(url('messages.php')) ?>">
             <?= profile_avatar($date, 'rounded-circle', ['alt' => $date['display_name'], 'size' => 40]) ?>
-            <div><strong><?= e($date['display_name']) ?></strong><br><span class="small text-muted"><?= e(date('D g:ia', strtotime($date['scheduled_at']))) ?> - <?= e($date['location']) ?></span></div>
+            <div><strong><?= e($date['display_name']) ?></strong><br><span class="small text-muted"><?= time_tag($date['scheduled_at'], 'weekday') ?> - <?= e($date['location']) ?></span></div>
           </a>
         <?php endforeach; ?>
         <?php if (!$dates): ?>

@@ -175,3 +175,84 @@ if (postFeed) {
     if (nearBottom) loadMorePosts();
   }, { passive: true });
 }
+
+// Stored times are UTC. Pages print them in site time (WAT) inside
+// <time datetime="...Z" data-local="style">; show them in the viewer's own
+// time zone instead, and rebuild chat day separators the same way.
+(() => {
+  const formats = {
+    date: { month: 'short', day: 'numeric', year: 'numeric' },
+    time: { hour: 'numeric', minute: '2-digit' },
+    short: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
+    weekday: { weekday: 'short', hour: 'numeric', minute: '2-digit' },
+    datetime: { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' },
+  };
+  const fullFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'long' });
+
+  const renderTimes = (root) => {
+    root.querySelectorAll('time[data-local]').forEach((el) => {
+      const date = new Date(el.getAttribute('datetime'));
+      if (Number.isNaN(date.getTime())) return;
+      const options = formats[el.dataset.local] || formats.datetime;
+      el.textContent = new Intl.DateTimeFormat(undefined, options).format(date);
+      el.title = fullFormat.format(date);
+    });
+  };
+
+  const dayLabel = (date) => {
+    const today = new Date();
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    if (date.toDateString() === today.toDateString()) return 'Today';
+    if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    return new Intl.DateTimeFormat(undefined, formats.date).format(date);
+  };
+
+  const rebuildDaySeparators = (list) => {
+    list.querySelectorAll('[data-chat-day]').forEach((node) => node.remove());
+    let lastDay = null;
+    list.querySelectorAll('[data-sent-at]').forEach((bubble) => {
+      const date = new Date(bubble.dataset.sentAt);
+      if (Number.isNaN(date.getTime())) return;
+      const day = date.toDateString();
+      if (day === lastDay) return;
+      lastDay = day;
+      const separator = document.createElement('div');
+      separator.className = 'text-center my-2';
+      separator.setAttribute('data-chat-day', '');
+      const label = document.createElement('span');
+      label.className = 'badge rounded-pill text-bg-light border fw-normal';
+      label.textContent = dayLabel(date);
+      separator.appendChild(label);
+      bubble.parentNode.insertBefore(separator, bubble);
+    });
+  };
+
+  renderTimes(document);
+  const list = document.querySelector('[data-chat-messages]');
+  if (list) rebuildDaySeparators(list);
+  window.hookupRenderTimes = renderTimes;
+})();
+
+// Transport reversal countdowns. The server sends the seconds left (from its
+// own clock); only elapsed time is measured here, so a wrong device clock
+// cannot change the result. The server re-checks when the payer reverses.
+(() => {
+  const nodes = document.querySelectorAll('[data-countdown-seconds]');
+  if (!nodes.length) return;
+  const started = performance.now();
+  const format = (seconds) => {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    return h > 0 ? `${h}h ${m}m left` : (m > 0 ? `${m}m ${s}s left` : `${s}s left`);
+  };
+  const tick = () => {
+    const elapsed = Math.floor((performance.now() - started) / 1000);
+    nodes.forEach((node) => {
+      const left = Math.max(0, Number(node.dataset.countdownSeconds) - elapsed);
+      node.textContent = left > 0 ? `(${format(left)})` : '(reversal is now open: refresh the page)';
+    });
+  };
+  tick();
+  setInterval(tick, 1000);
+})();

@@ -300,7 +300,7 @@ function notify_gift_received(int $purchaseId): void
  */
 function notify_transport_event(int $paymentId, string $event): void
 {
-    if ($event === 'released' || $event === 'refunded') {
+    if ($event === 'released' || $event === 'refunded' || $event === 'reversed') {
         notify_admins_transport_completed($paymentId, $event);
     }
     try {
@@ -336,9 +336,19 @@ function notify_transport_event(int $paymentId, string $event): void
                 'The ' . $fare . ' transport payment between ' . $payer . ' and ' . $recipient
                 . ' is on hold while our team reviews it.'];
         }
+    } elseif ($event === 'accepted') {
+        $messages[] = [$payerId, $recipientId, 'transport_accepted', $recipient . ' accepted your transport payment',
+            $recipient . ' accepted your ' . $fare . ' transport payment. Give them your arrival code when they arrive.'];
+    } elseif ($event === 'reversed') {
+        $messages[] = [$payerId, null, 'transport_reversed', $fare . ' returned to your wallet',
+            'Your transport payment for ' . $recipient . ' was not accepted, so ' . $fare . ' is back in your available balance.'];
+        $messages[] = [$recipientId, $payerId, 'transport_reversed', 'Transport payment reversed',
+            $payer . ' reversed the ' . $fare . ' transport payment because it was not accepted within ' . TRANSPORT_REVERSAL_HOURS . ' hours.'];
     } elseif ($event === 'refunded') {
         $messages[] = [$payerId, null, 'transport_refunded', 'Transport payment refunded',
-            'Your ' . naira((float) $payment['payable_amount']) . ' payment is being refunded to your original payment method.'];
+            (($payment['funding_source'] ?? 'paystack') === 'wallet'
+                ? 'Your ' . $fare . ' transport payment was returned to your wallet after review.'
+                : 'Your ' . naira((float) $payment['payable_amount']) . ' payment is being refunded to your original payment method.')];
         $messages[] = [$recipientId, null, 'transport_refunded', 'Transport payment refunded',
             'The ' . $fare . ' transport payment from ' . $payer . ' was refunded after review.'];
     } else {
@@ -547,9 +557,12 @@ function notify_admins_transport_completed(int $paymentId, string $event): void
         if (!$payment) {
             return;
         }
-        notify_admins_financial('Transport payment ' . $event . ': ' . naira((float) $payment['amount']), $event === 'released'
-            ? 'A transport payment was completed and released to the recipient\'s wallet.'
-            : 'A transport payment was refunded to the payer.', [
+        $summaries = [
+            'released' => 'A transport payment was completed and released to the recipient\'s wallet.',
+            'refunded' => 'A transport payment was refunded to the payer.',
+            'reversed' => 'The payer reversed a transport payment that was not accepted within ' . TRANSPORT_REVERSAL_HOURS . ' hours; the fare went back to their wallet.',
+        ];
+        notify_admins_financial('Transport payment ' . $event . ': ' . naira((float) $payment['amount']), $summaries[$event] ?? ('Transport payment ' . $event . '.'), [
             'Type' => 'Transport payment',
             'Status' => ucfirst($event),
             'Payer' => admin_user_label((int) $payment['payer_id']),
@@ -557,6 +570,7 @@ function notify_admins_transport_completed(int $paymentId, string $event): void
             'Transport fare' => naira((float) $payment['amount']),
             'Platform commission' => naira((float) $payment['commission_amount']),
             'Recipient received' => $event === 'released' ? naira((float) $payment['recipient_amount']) : naira(0),
+            'Paid from' => ($payment['funding_source'] ?? 'paystack') === 'wallet' ? 'Wallet' : 'Card (Paystack)',
             'Reference' => (string) $payment['reference'],
         ]);
     } catch (Throwable $e) {

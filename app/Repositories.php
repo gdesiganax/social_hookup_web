@@ -57,7 +57,11 @@ function get_public_profiles(int $viewerId, int $limit = 12, string $search = ''
     return $stmt->fetchAll();
 }
 
-function get_discovery_profiles(string $gender = '', string $city = '', int $limit = 12): array
+/**
+ * $seed (optional) makes the random order repeatable, so a client can page
+ * through the same shuffled list with $offset without duplicates or gaps.
+ */
+function get_discovery_profiles(string $gender = '', string $city = '', int $limit = 12, int $offset = 0, ?int $seed = null): array
 {
     $presenceSelect = user_presence_select('u');
     $sql = 'SELECT u.id AS user_id, u.email, u.status, p.*,
@@ -73,20 +77,25 @@ function get_discovery_profiles(string $gender = '', string $city = '', int $lim
         $params['gender'] = $gender;
     }
 
+    $random = $seed === null ? 'RAND()' : 'RAND(' . (int) $seed . '), u.id';
     if ($city !== '') {
-        $sql .= ' ORDER BY CASE WHEN p.city LIKE :city_order THEN 0 ELSE 1 END, p.is_featured DESC, RAND()';
+        $sql .= ' ORDER BY CASE WHEN p.city LIKE :city_order THEN 0 ELSE 1 END, p.is_featured DESC, ' . $random;
         $params['city_order'] = '%' . $city . '%';
     } else {
-        $sql .= ' ORDER BY p.is_featured DESC, RAND()';
+        $sql .= ' ORDER BY p.is_featured DESC, ' . $random;
     }
 
-    $sql .= ' LIMIT ' . max(1, min(24, $limit));
+    $sql .= ' LIMIT ' . max(1, min(24, $limit)) . ' OFFSET ' . max(0, $offset);
     $stmt = db()->prepare($sql);
     $stmt->execute($params);
     return $stmt->fetchAll();
 }
 
-function get_matched_profiles(int $userId, string $search = ''): array
+/**
+ * $limit 0 returns every match (website). With $limit/$offset the order is
+ * stable (city first when $city is given, newest match, then match id).
+ */
+function get_matched_profiles(int $userId, string $search = '', int $limit = 0, int $offset = 0, string $city = ''): array
 {
     $presenceSelect = user_presence_select('u');
     $sql = 'SELECT u.id AS user_id, u.email, u.status, p.*, m.matched_at,
@@ -105,11 +114,20 @@ function get_matched_profiles(int $userId, string $search = ''): array
     ];
 
     if ($search !== '') {
-        $sql .= ' AND (p.display_name LIKE :search OR p.username LIKE :search OR p.city LIKE :search)';
-        $params['search'] = '%' . $search . '%';
+        // Separate names: native prepares cannot reuse one placeholder.
+        $sql .= ' AND (p.display_name LIKE :search1 OR p.username LIKE :search2 OR p.city LIKE :search3)';
+        $params['search1'] = $params['search2'] = $params['search3'] = '%' . $search . '%';
     }
 
-    $sql .= ' ORDER BY m.matched_at DESC, p.display_name';
+    $sql .= ' ORDER BY ';
+    if ($city !== '') {
+        $sql .= 'CASE WHEN p.city = :city_order THEN 0 ELSE 1 END, ';
+        $params['city_order'] = $city;
+    }
+    $sql .= 'm.matched_at DESC, p.display_name, m.id DESC';
+    if ($limit > 0) {
+        $sql .= ' LIMIT ' . min(50, $limit) . ' OFFSET ' . max(0, $offset);
+    }
     $stmt = db()->prepare($sql);
     $stmt->execute($params);
     return $stmt->fetchAll();
@@ -183,6 +201,47 @@ function get_profile_media(int $profileUserId, bool $includePrivate = false): ar
         $sql .= ' AND visibility = "public"';
     }
     $sql .= ' ORDER BY created_at DESC, id DESC';
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    return $stmt->fetchAll();
+}
+
+/** How long a public video stays in the Recent Videos feed. */
+const RECENT_VIDEO_HOURS = 24;
+
+/**
+ * Public videos shared in the last RECENT_VIDEO_HOURS, newest first, with the
+ * owner's name and photo. Videos simply age out of this query: the media and
+ * the owner's profile are never changed. Owners who limit their personal
+ * page are respected (private: never; matches only: only for their matches).
+ */
+function get_recent_public_videos(int $viewerId, int $limit = 20, int $beforeId = 0): array
+{
+    $presenceSelect = user_presence_select('u');
+    $sql = 'SELECT pm.id, pm.user_id, pm.media_type, pm.media_url, pm.caption, pm.created_at,
+                   pm.created_at + INTERVAL ' . RECENT_VIDEO_HOURS . ' HOUR AS expires_at,
+                   GREATEST(0, TIMESTAMPDIFF(SECOND, NOW(), pm.created_at + INTERVAL ' . RECENT_VIDEO_HOURS . ' HOUR)) AS seconds_left,
+                   p.display_name, p.username, p.avatar_url, p.age, p.city, p.gender, p.looking_for, p.bio,
+                   p.profile_visibility, p.is_featured, uv.overall_status AS verification_status, ' . $presenceSelect . '
+            FROM profile_media pm
+            JOIN users u ON u.id = pm.user_id
+            JOIN profiles p ON p.user_id = pm.user_id
+            LEFT JOIN user_verifications uv ON uv.user_id = u.id
+            WHERE pm.media_type = "video" AND pm.visibility = "public"
+              AND pm.created_at > NOW() - INTERVAL ' . RECENT_VIDEO_HOURS . ' HOUR
+              AND u.deleted_at IS NULL AND u.status = "active"
+              AND (pm.user_id = :viewer1
+                   OR p.profile_visibility = "public"
+                   OR (p.profile_visibility = "matches" AND EXISTS (
+                        SELECT 1 FROM matches m WHERE m.status = "matched"
+                          AND ((m.user_one_id = :viewer2 AND m.user_two_id = pm.user_id)
+                            OR (m.user_two_id = :viewer3 AND m.user_one_id = pm.user_id)))))';
+    $params = ['viewer1' => $viewerId, 'viewer2' => $viewerId, 'viewer3' => $viewerId];
+    if ($beforeId > 0) {
+        $sql .= ' AND pm.id < :before_id';
+        $params['before_id'] = $beforeId;
+    }
+    $sql .= ' ORDER BY pm.id DESC LIMIT ' . max(1, min(50, $limit));
     $stmt = db()->prepare($sql);
     $stmt->execute($params);
     return $stmt->fetchAll();
@@ -566,7 +625,7 @@ function admin_users(string $search = '', string $status = ''): array
 
 function admin_wallet_transactions(string $search = '', string $type = '', string $balanceType = ''): array
 {
-    $allowedTypes = ['seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request', 'transport_received'];
+    $allowedTypes = ['seed_credit', 'wallet_funding', 'gift_sent', 'gift_received', 'gift_conversion', 'withdrawal_request', 'transport_received', 'transport_payment', 'transport_reversal'];
     $allowedBalances = ['cash', 'gift', 'pending_withdrawal'];
     $presenceSelect = user_presence_select('u');
 

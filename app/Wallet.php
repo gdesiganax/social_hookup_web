@@ -323,6 +323,16 @@ function wallet_overview(int $userId, int $limit = 50): array
         $unreleased = (float) ($row['total'] ?? 0);
         $unreleasedCount = (int) ($row['count'] ?? 0);
     }
+    // Transport fares this member paid from the wallet that are still held.
+    $heldTransport = 0.0;
+    if (transport_reversal_ready()) {
+        $stmt = db()->prepare(
+            'SELECT COALESCE(SUM(amount), 0) FROM transport_payments
+             WHERE payer_id = :user_id AND funding_source = "wallet" AND status IN ("awaiting_arrival", "disputed")'
+        );
+        $stmt->execute(['user_id' => $userId]);
+        $heldTransport = (float) $stmt->fetchColumn();
+    }
 
     $funded = db()->prepare('SELECT COALESCE(SUM(amount), 0) FROM wallet_topups WHERE user_id = :user_id AND status = "success"');
     $funded->execute(['user_id' => $userId]);
@@ -354,6 +364,7 @@ function wallet_overview(int $userId, int $limit = 50): array
         'pending_withdrawal' => (float) $wallet['pending_withdrawal'],
         'unreleased_transport' => $unreleased,
         'unreleased_transport_count' => $unreleasedCount,
+        'held_transport' => $heldTransport,
         'total_funded' => (float) $funded->fetchColumn(),
         'total_withdrawn' => (float) $withdrawn->fetchColumn(),
         'currency' => 'NGN',

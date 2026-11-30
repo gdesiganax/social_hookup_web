@@ -27,6 +27,7 @@ require APP_ROOT . '/app/layout-header.php';
       ['Available balance', $wallet['available_balance'], 'Can be withdrawn or spent', 'bi-cash-coin text-success'],
       ['Unreleased transport', $wallet['unreleased_transport'], $wallet['unreleased_transport_count'] . ' payment(s) awaiting arrival or review', 'bi-shield-lock text-primary'],
       ['Pending withdrawal', $wallet['pending_withdrawal'], 'Requested, awaiting payout', 'bi-hourglass-split text-warning'],
+      ['Held for transport', $wallet['held_transport'] ?? 0, 'Fares you paid from your wallet, held until arrival or reversal', 'bi-car-front text-primary'],
       ['Gift balance', $wallet['gift_balance'], 'Convert to cash to withdraw', 'bi-gift text-danger'],
       ['Total funded', $wallet['total_funded'], 'Successful Paystack top-ups', 'bi-arrow-down-circle text-info'],
       ['Total withdrawn', $wallet['total_withdrawn'], 'Paid withdrawals', 'bi-bank text-secondary'],
@@ -90,7 +91,7 @@ require APP_ROOT . '/app/layout-header.php';
       <tbody>
         <?php foreach ($wallet['transactions'] as $tx): ?>
           <tr>
-            <td class="small text-nowrap"><?= e(date('M j, Y g:ia', strtotime($tx['created_at']))) ?></td>
+            <td class="small text-nowrap"><?= time_tag($tx['created_at']) ?></td>
             <td><?= e($tx['description']) ?></td>
             <td class="small"><code><?= e((string) ($tx['reference'] ?? '')) ?></code></td>
             <td class="small"><?= e(str_replace('_', ' ', $tx['balance_type'])) ?></td>
@@ -113,7 +114,7 @@ require APP_ROOT . '/app/layout-header.php';
           <?php foreach ($wallet['withdrawals'] as $w): ?>
             <tr>
               <td class="small"><code><?= e($w['reference']) ?></code><div class="text-muted"><?= e($w['payout_method']) ?></div></td>
-              <td class="small"><?= e(date('M j, Y', strtotime($w['requested_at']))) ?></td>
+              <td class="small"><?= time_tag($w['requested_at'], 'date') ?></td>
               <td><?= $statusBadge($w['status']) ?></td>
               <td class="text-end"><?= e(money_naira($w['amount'])) ?></td>
             </tr>
@@ -132,7 +133,7 @@ require APP_ROOT . '/app/layout-header.php';
           <?php foreach ($wallet['topups'] as $t): ?>
             <tr>
               <td class="small"><code><?= e($t['reference']) ?></code></td>
-              <td class="small"><?= e(date('M j, Y', strtotime($t['paid_at'] ?: $t['created_at']))) ?></td>
+              <td class="small"><?= time_tag($t['paid_at'] ?: $t['created_at'], 'date') ?></td>
               <td><?= $statusBadge($t['status']) ?></td>
               <td class="text-end"><?= e(money_naira($t['amount'])) ?><div class="small text-muted">charged <?= e(money_naira($t['payable_amount'])) ?></div></td>
             </tr>

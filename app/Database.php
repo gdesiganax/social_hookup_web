@@ -29,6 +29,12 @@ final class Database
             PDO::ATTR_EMULATE_PREPARES => false,
         ]);
 
+        // All DATETIME values are stored and compared in UTC, whatever the
+        // database server's own time zone is (NOW() and CURRENT_TIMESTAMP
+        // follow the session time zone). Pages and the API convert to the
+        // viewer's time zone for display. See database/migrate_timestamps_to_utc.php.
+        self::$connection->exec("SET time_zone = '+00:00'");
+
         return self::$connection;
     }
 }

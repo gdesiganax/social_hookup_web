@@ -16,7 +16,7 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-<script src="<?= e(public_path('assets/js/app.js?v=20261014a')) ?>"></script>
+<script src="<?= e(public_path('assets/js/app.js?v=20261201a')) ?>"></script>
 <?php if (current_user()): ?>
 <script src="<?= e(public_path('assets/js/notifications.js?v=20261128')) ?>"></script>
 <?php endif; ?>
